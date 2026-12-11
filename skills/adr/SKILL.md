@@ -1,9 +1,9 @@
 ---
 name: adr
-description: Gerencia Architecture Decision Records do repo em docs/adr/ — new, supersede, deprecate, list, show, reindex, propose (a partir de decisões do ciclo). ADRs são imutáveis; mudança de decisão = supersede.
+description: Manages the repo's Architecture Decision Records in docs/adr/ — new, accept, supersede, deprecate, list, show, reindex, propose (from a cycle's decisions). ADRs are immutable; a changed decision is a supersede.
 ---
 
-Uso: `/adr <subcomando> [args]`. Sem subcomando → `list`.
+Usage: `/adr <subcommand> [args]`; no subcommand is `list`.
 
 ```bash
 REPO=$(git rev-parse --show-toplevel)
@@ -13,16 +13,16 @@ WF_DIR="$HOME/.claude/workflow/$(get-project-name)"
 SUBMODULE=$(git -C "$ADR_DIR" rev-parse --show-superproject-working-tree 2>/dev/null)
 ```
 
-**Submódulo:** `SUBMODULE` não vazio significa que `docs/adr` é um submódulo (ADR vive em outro repo). Aí `new`, `supersede` e `reindex` **recusam** com uma linha explicando; `propose` não escreve ADR: grava as candidatas em `$WF_DIR/adr-candidates.md` (o `/pr-open --from-complete` anexa esse arquivo ao PR).
+A non-empty `SUBMODULE` means `docs/adr` lives in another repo: `new`, `supersede` and `reindex` refuse with one line, and `propose` writes the candidates to `$WF_DIR/adr-candidates.md` (`/pr-open --from-complete` attaches it to the PR) instead of ADRs.
 
-## Formato
+## Format
 
-`docs/adr/NNNN-<slug>.md`:
+`docs/adr/NNNN-<slug>.md`, written in the repo's language:
 
 ```markdown
 ---
 id: NNNN
-title: <decisão em uma frase>
+title: <the decision in one sentence>
 status: proposed | accepted | deprecated | superseded
 date: YYYY-MM-DD
 affects: ["lib/features/**/bloc/**"]
@@ -31,38 +31,26 @@ superseded_by: []
 tags: []
 ---
 
-# NNNN — <título>
+# NNNN — <title>
 
-## Contexto
-<forças em jogo; o que tornou a decisão necessária>
-
-## Decisão
-<o que foi decidido, no imperativo>
-
-## Alternativas consideradas
-- **<alternativa>** — <por que não>
-
-## Consequências
-- <o que fica mais fácil / mais difícil; o que os gates passam a cobrar>
-
-## Relacionados
-- [[NNNN-outro-adr]]
+## Context
+## Decision
+## Alternatives considered
+## Consequences
+## Related
 ```
 
-`affects` é o que liga o ADR ao fluxo: o `/plan`, o G1 e o dev-implementer só leem ADRs `accepted` cujos globs casam com os arquivos tocados. ADR sem `affects` não é encontrado por ninguém — sempre preencha.
+`affects` ties the ADR to the flow: `/plan`, G1 and the implementer read only `accepted` ADRs whose globs match the files touched. Always fill it.
 
-## Subcomandos
+## Subcommands
 
-- **new `<título>`** — `python3 ~/.claude/smart-flow/bin/adr-index.py next-id "$REPO"` para o id. Pergunte contexto, decisão, alternativas e `affects` (proponha os globs a partir do código). Status `proposed`. Reindex.
-- **accept `<id>`** — `proposed` → `accepted`. Reindex.
-- **supersede `<id>` `<novo título>`** — cria o novo ADR com `supersedes: [<id>]`; no antigo, só troca `status: superseded` e `superseded_by`. Não edite o corpo do antigo. Reindex.
-- **deprecate `<id>`** — `status: deprecated` + uma linha em Consequências com o motivo. Reindex.
-- **list** — mostre o `INDEX.md` (reindex antes se estiver desatualizado).
-- **show `<id>`** — conteúdo + ADRs ligados por wikilink/supersedes.
-- **reindex** — `python3 ~/.claude/smart-flow/bin/adr-index.py reindex "$REPO"`.
-- **propose** — usado pelo `/complete`: recebe decisões candidatas (do `tot-plan` e dos `decisions` do dev-implementer), descarta as triviais ou já cobertas por ADR existente, e cria as restantes como `proposed`. Mostre a lista e peça OK antes de gravar. Em submódulo, grave a lista em `$WF_DIR/adr-candidates.md` em vez de criar ADRs.
+- **new `<title>`**: id from `python3 ~/.claude/smart-flow/bin/adr-index.py next-id "$REPO"`; ask for context, decision, alternatives and `affects` (propose globs from the code); status `proposed`; reindex.
+- **accept `<id>`**: `proposed` to `accepted`; reindex.
+- **supersede `<id>` `<new title>`**: new ADR with `supersedes: [<id>]`; in the old one change only `status: superseded` and `superseded_by`; reindex.
+- **deprecate `<id>`**: `status: deprecated` and one line in Consequences with the reason; reindex.
+- **list**: show `INDEX.md`, reindexing first when stale.
+- **show `<id>`**: the content and the ADRs linked by wikilink or supersedes.
+- **reindex**: `python3 ~/.claude/smart-flow/bin/adr-index.py reindex "$REPO"`.
+- **propose**: called by `/complete` with candidate decisions (from `tot-plan` and the implementer's `decisions`). Drop the trivial ones and those an ADR already covers, show the rest and create them as `proposed` after the user's OK.
 
-## Regras
-
-- Nunca edite Decisão/Contexto de ADR `accepted`. Mudou → supersede.
-- Bootstrap num repo sem `docs/adr/`: crie a pasta e o `INDEX.md` vazio via reindex; não invente ADRs retroativos sem o usuário apontar as decisões.
+Never edit the Context or Decision of an `accepted` ADR: supersede it. In a repo without `docs/adr/`, create the folder and an empty `INDEX.md` through reindex; never invent past ADRs the user did not point to.

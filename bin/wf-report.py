@@ -30,8 +30,9 @@ OTHER_FLOW <kind> <id> <status>: a manual flow is the same when its description 
 kind and id match. Neither reads anything the caller has to know about current.json.
 
 `gate` prints `ask` or `skip` from the stage's brief (the stop table), never from the autopilot
-flag. Required gates are spec, pr and the names in ~/.claude/workflow/gates.json
-{"required": [...]} (missing, invalid or empty: spec and pr). No block, an `open` block with a
+flag. Required gates are pr and the names in ~/.claude/workflow/gates.json
+{"required": [...]} (missing, invalid or empty: pr only). spec, plan and tasks pass on their own:
+their authors write a brief with no questions, so the block is open with nothing pending. No block, an `open` block with a
 question unanswered, `revising` and `rejected` ask; `approved` and `passed` skip untouched; an
 `open` block with nothing pending asks when required, otherwise skips and is written `passed`
 with `decided_at` (rechecked under the report lock). No current.json, no report.json or a report from another
@@ -127,7 +128,7 @@ TRUNC = "…[truncado]"
 BLOCKING = ("critical", "major")
 CLOSED_WITHOUT_REPORT = "encerrada sem relatório"
 GATES = ["spec", "plan", "tasks", "pr"]
-DEFAULT_REQUIRED = ["spec", "pr"]
+DEFAULT_REQUIRED = ["pr"]
 NEVER_ARCHIVE = ("brief", "answer", "show", "reopen")
 GATE_OWNER = {"spec": "challenge", "plan": "plan", "tasks": "tasks", "pr": "complete"}
 BRIEF_FORBIDDEN = ("round", "status", "answer", "history", "cut", "decided_at")

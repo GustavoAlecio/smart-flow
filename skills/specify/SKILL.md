@@ -1,170 +1,104 @@
 ---
 name: specify
 model: sonnet
-description: Etapa 1 do Fluxo Smart — analisa a descricao do usuario e gera documentacao de especificacao de negocio para validacao
+description: Smart Flow stage 1 — turns the user's description into a business spec grounded in the code, split into phases when the scope is too big, then hands over to /challenge-spec.
 ---
 
-## 1. Detectar projeto
+## 1. Project
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 source ~/.claude/smart-flow/bin/get-project.sh
 PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
-Diretorio de workflow: `~/.claude/workflow/$PROJECT_NAME/`
 
-## 2. Verificar estado do fluxo
+In prose below, `wf-report.py` stands for `python3 ~/.claude/smart-flow/bin/wf-report.py`.
 
-**Caso A — spec.md ja existe (fluxo em andamento):**
-Pare e pergunte: "Ja existe um fluxo em andamento em **PROJECT_NAME**. Continuar (`/status`) ou Resetar?"
-- Continuar → encerre, sugira `/status`
-- Resetar → só depois do OK do usuário: rode `python3 ~/.claude/smart-flow/bin/wf-report.py reset --workflow-dir "$WF_DIR" || true` (precisa do `current.json` ainda existente), depois delete `spec.md`, `plan.md`, `tasks.md`, `current.json` e prossiga
+## 2. Flow state
 
-**Caso B — phases.md existe mas spec.md nao (continuacao de phases):**
-Leia `~/.claude/workflow/$PROJECT_NAME/phases.md`, encontre a primeira phase com `[ ]` e prossiga gerando spec para ela.
-Avise: "Continuando com **Phase N: <nome>** do escopo dividido."
+- **`spec.md` exists** (a flow is running): ask "A flow is already running in **PROJECT_NAME**. Continue (`/status`) or Reset?". Continue ends here and points to `/status`. Reset, only after the user's OK: `python3 ~/.claude/smart-flow/bin/wf-report.py reset --workflow-dir "$WF_DIR" || true` (it needs `current.json`), then delete `spec.md`, `plan.md`, `tasks.md` and `current.json` and go on.
+- **`phases.md` exists without `spec.md`**: take the first `[ ]` phase and say "Continuing with **Phase N: <name>**."
+- **Nothing exists**: go on.
 
-**Caso C — nada existe:** prossiga normalmente.
-
-## 3. Capturar metricas de inicio — EXECUTE AGORA
 ```bash
 bash ~/.claude/smart-flow/bin/capture-metrics.sh start specify "$PROJECT_NAME" "$PROJECT_PATH"
 ```
-Guarde o output como `STEP_START_TS`.
 
-## 4. Reconhecimento do codebase
+Keep the output as `STEP_START_TS`.
 
-Antes de gerar a spec, entenda o ponto de partida:
+## 3. Read the starting point
 
-1. **Ler convencoes do projeto:** verifique se existe `CLAUDE.md` na raiz do projeto e `DESIGN.md`. Se existirem, leia-os para entender padroes e restricoes. **Mapa da org:** se existir `.map/index.md` no repo ou numa pasta acima (nunca procure abaixo), leia o índice e as notas/gerados relevantes antes de grep/`Explore`. Nota marcada STALE não é confiável: confira as âncoras. O mapa descreve `origin/development`; confira o diff da branch por cima.
-2. **Estrutura relevante:** faca um `ls` dos diretorios mais provaveis de serem impactados pela feature descrita pelo usuario. Entenda o que ja existe.
-3. **Estado atual:** se a feature envolve modificar algo existente, leia o codigo atual para entender o ponto de partida. Se e nova, identifique onde ela se encaixaria na arquitetura.
+The spec must describe the real project, not an abstraction; planning is `/plan`'s job.
 
-> O objetivo NAO e planejar a implementacao (isso e do `/plan`), mas sim garantir que a spec reflete a realidade do projeto — nao uma abstracao desconectada.
+1. The project's `CLAUDE.md` and `DESIGN.md`, when present. If `.map/index.md` exists in the repo or a folder above (never below), read it and the relevant notes before searching; a note marked STALE needs its anchors checked. The map describes `origin/development`: the branch diff sits on top.
+2. The folders the feature most likely touches, and the code it changes when it changes something that exists.
 
-## 5. Avaliar escopo — QUEBRAR EM PHASES SE NECESSARIO
+## 4. Scope
 
-Aplique os criterios:
-
-**Quebrar em phases se qualquer um for verdadeiro:**
-- Envolve 3+ dominios tecnicos distintos (ex: backend + frontend + infra + banco + seguranca)
-- Estimativa de mais de 10 tasks
-- Contem multiplas features independentes que poderiam ser entregues separadamente
-- Ha dependencias sequenciais claras que dividem naturalmente o trabalho
-
-**Se decidir quebrar:**
-1. Avise: "O escopo e grande. Vou dividi-lo em phases para garantir documentacao completa e implementacao assertiva."
-2. Mostre o plano de phases proposto e aguarde confirmacao do usuario
-3. Apos confirmacao, crie `~/.claude/workflow/$PROJECT_NAME/phases.md`:
+Split into phases when any of these holds: 3 or more technical domains, more than 10 tasks, independent features that could ship apart, or a clear sequence that cuts the work. Then show the proposed phases and wait for the user's OK (with the autopilot on, go ahead), write `$WF_DIR/phases.md` and spec only Phase 1:
 
 ```markdown
-# Phases: <Nome do Projeto/Feature>
+# Phases: <feature>
 
-- [ ] Phase 1: <nome> — <1 linha descrevendo o que entra>
-- [ ] Phase 2: <nome> — <1 linha descrevendo o que entra>
-- [ ] Phase 3: <nome> — <1 linha descrevendo o que entra>
+- [ ] Phase 1: <name> — <one line>
+- [ ] Phase 2: <name> — <one line>
 ```
 
-4. Informe: "Gerando spec completa para **Phase 1: <nome>**. As demais serao feitas em ciclos subsequentes."
-5. Gere a spec apenas para a Phase 1
+## 5. Spec
 
-**Se nao precisar quebrar:** gere a spec normalmente.
-
-## 6. Gerar especificacao
-
-Gere a spec para o escopo atual (feature inteira ou phase atual).
-
-**Documentacao deve ser COMPLETA e ASSERTIVA** — nao superficial. Use bullets concisos mas cubra todos os detalhes relevantes. Max 7 bullets por secao se necessario.
-
-Salve em `~/.claude/workflow/$PROJECT_NAME/spec.md`:
+Write `$WF_DIR/spec.md`: complete and assertive, concise bullets, up to 7 per section.
 
 ```markdown
-# Spec: <Nome da Feature> [Phase N: <nome> se aplicavel]
+# Spec: <feature> [Phase N: <name>]
 
-## Estado atual
-- <o que ja existe no codebase relevante a feature>
-- <componentes, telas, modulos que serao tocados ou reutilizados>
-- <ou "Greenfield — nada existe ainda">
+## Current state
+- <what exists that matters, the components it touches or reuses, or "Greenfield">
 
-## Contexto
-- <bullet com contexto real e relevante>
+## Context
+- <real, relevant context>
 
-## Objetivo
+## Goal
 - <bullet>
 
-## Regras de negocio
-- <bullet por regra identificada>
+## Business rules
+- <one bullet per rule>
 
-## Pontos de atencao
-- <riscos, dependencias, restricoes reais>
+## Watch out
+- <real risks, dependencies, constraints>
 
-## Criterios de aceite
-- [ ] <criterio verificavel e especifico>
+## Acceptance criteria
+- [ ] <specific, verifiable criterion>
 
-## Fora do escopo
-- <o que NAO sera feito — importante para delimitar>
+## Out of scope
+- <what will not be done>
 ```
 
-## 7. Capturar metricas finais — EXECUTE AGORA (obrigatorio)
+## 6. Close the stage
+
 ```bash
 bash ~/.claude/smart-flow/bin/capture-metrics.sh end specify "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 
-## 8. Salvar current.json
-
-Crie `~/.claude/workflow/$PROJECT_NAME/current.json` (o script de metricas ja criou/atualizou as phases, mas o arquivo pode nao existir ainda no specify). Se o arquivo nao existir, crie-o:
+`capture-metrics.sh` may already have written a `current.json` holding only `phases` and `status`. Create it, or fill in the fields it lacks without touching `phases`, and when you created it run the `end` above again so the specify phase is recorded:
 
 ```json
-{
-  "feature": "<nome 2-4 palavras, inclua 'Phase N' se aplicavel>",
-  "project": "<PROJECT_NAME>",
-  "project_path": "<PROJECT_PATH>",
-  "start_date": "<STEP_START_TS>",
-  "end_date": null,
-  "status": "specifying",
-  "tokens_used": 0,
-  "blockers": [],
-  "tags": [],
-  "phases": {},
-  "tasks": {
-    "total": 0,
-    "completed": 0,
-    "current_task_id": null,
-    "items": []
-  },
-  "backtracks": []
-}
+{"feature": "<2 to 4 words, with 'Phase N' when split>", "project": "<PROJECT_NAME>", "project_path": "<PROJECT_PATH>",
+ "start_date": "<STEP_START_TS>", "end_date": null, "status": "specifying", "tokens_used": 0,
+ "blockers": [], "tags": [], "phases": {}, "tasks": {"total": 0, "completed": 0, "current_task_id": null, "items": []}, "backtracks": []}
 ```
 
-> **Nota:** `tokens_used` e `_sessions` sao gerenciados exclusivamente pelo `track-tokens.py` (Stop hook). Nunca escreva esses campos manualmente.
-
-Depois rode o script de metricas end novamente se o current.json nao existia antes (para popular a fase specify).
-
-Relatório: início da etapa (só aqui o `current.json` já existe).
+Never write `tokens_used` or `_sessions`: `track-tokens.py` owns them.
 
 ```bash
 python3 ~/.claude/smart-flow/bin/wf-report.py stage-start specify --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
 ```
 
-Se dividiu o escopo em phases, registre a divisão. Registre como decisão do orquestrador (best-effort): escreva o texto com **Write** em `$WF_DIR/.decision.md` e rode (acrescente `--mistake` se for um erro seu):
+A split into phases is a decision: Write it to `$WF_DIR/.decision.md` and run `wf-report.py decision specify --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true`.
 
-```bash
-python3 ~/.claude/smart-flow/bin/wf-report.py decision specify --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true
-```
-
-## 9. Verificar piloto automatico e finalizar
-
-Relatório: fim da etapa. Escreva com **Write** um resumo de 3 a 10 linhas em `$WF_DIR/.stage-summary.md` (nunca interpole texto em shell) e rode:
+Write a 3 to 10 line summary with **Write** to `$WF_DIR/.stage-summary.md` (never interpolate text into shell) and run:
 
 ```bash
 python3 ~/.claude/smart-flow/bin/wf-report.py stage-end specify --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
 ```
 
-
-```bash
-test -f ~/.claude/workflow/auto_mode.flag && echo "AUTO_ON" || echo "AUTO_OFF"
-```
-
-Com auto on ou off, apresente o resumo da spec em 3-5 linhas e execute `/challenge-spec` sem perguntar. A aprovação da spec é o gate `spec` no fim do `/challenge-spec`, nunca aqui.
-
-> **Nota:** o `/challenge-spec` seta `status` para `"spec_approved"` ao aprovar o gate; se o usuário pular o desafio e executar `/plan`, o `/plan` seta antes de iniciar.
+Show the spec in 3 to 5 lines and run `/challenge-spec` without asking. If the user skips it and runs `/plan`, `/plan` approves the spec.

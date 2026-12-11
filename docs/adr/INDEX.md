@@ -4,6 +4,7 @@
 
 | ID | Título | Status | Affects | Supersedes | Superseded by |
 |---|---|---|---|---|---|
+| [[0001-only-the-pr-gate-asks\|0001]] | Only the pr gate asks; spec, plan and tasks pass on their own and the critic runs once | accepted | `bin/wf-report.py`<br>`agents/gate-critic.md`<br>`skills/challenge-spec/SKILL.md`<br>`skills/plan/SKILL.md`<br>`skills/tasks/SKILL.md`<br>`tests/bin.test.sh` |  |  |
 | [[0006-testes-de-workflow-fora-do-g0\|0006]] | Testes de workflow e scripts fora do G0 | superseded | `tests/**`<br>`workflows/**`<br>`bin/**` |  | 0008 |
 | [[0008-testes-fora-do-g0-incluem-engine\|0008]] | Testes de workflow, scripts e engine fora do G0 | accepted | `tests/**`<br>`workflows/**`<br>`bin/**`<br>`engine/**` | 0006 |  |
 | [[0020-relatorio-de-ciclo-por-contrato\|0020]] | Relatório de ciclo por contrato, escrito só pelo wf-report.py e lido pelo app | accepted | `bin/wf-report.py`<br>`bin/current_json.py`<br>`bin/archive-cycle.sh`<br>`skills/*/SKILL.md`<br>`app/lib/data/report_parser.dart`<br>`app/lib/data/flow_aggregates.dart`<br>`app/lib/features/flow/**` |  |  |

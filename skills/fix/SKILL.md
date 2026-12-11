@@ -1,93 +1,59 @@
 ---
 name: fix
 model: opus
-description: Fluxo leve para bugs — investiga, diagnostica, corrige e verifica sem o pipeline completo de 5 etapas
+description: Light flow for bugs — investigates, finds the root cause, fixes it test first and verifies, without the full pipeline.
 ---
 
-## 1. Detectar projeto
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 source ~/.claude/smart-flow/bin/get-project.sh
 PROJECT_NAME=$(get-project-name)
 ```
 
-## 2. Consultar lessons learned
+## 1. Investigate
 
-Se `~/.claude/projects/$PROJECT_NAME/lessons.md` existir, leia-o. O mesmo padrao de bug pode ja ter sido corrigido antes — aplique a regra existente.
+Read `~/.claude/projects/$PROJECT_NAME/lessons.md` when present: the same bug may have a rule already. Then investigate before asking anything the code or the logs can answer:
 
-## 3. Investigar
+1. Understand the scenario the user described.
+2. Find the files, functions and flows involved. If `.map/index.md` exists in the repo or a folder above (never below), read it first; a note marked STALE needs its anchors checked.
+3. Read the logs or stack traces the user gave, or the project's own.
+4. Run the tests to see what fails.
 
-Dado o bug report do usuario, investigue autonomamente:
+## 2. Diagnose
 
-1. **Reproduzir mentalmente:** entenda o cenario descrito
-2. **Localizar codigo relevante:** busque no codebase os arquivos, funcoes e fluxos envolvidos. **Mapa da org:** se existir `.map/index.md` no repo ou numa pasta acima (nunca procure abaixo), leia o índice e as notas/gerados relevantes antes de grep/`Explore`. Nota marcada STALE não é confiável: confira as âncoras. O mapa descreve `origin/development`; confira o diff da branch por cima.
-3. **Ler logs/stack traces:** se o usuario forneceu, analise-os. Se nao, busque em arquivos de log do projeto
-4. **Testes falhando:** execute a suite de testes para confirmar o que falha
-
-> Regra: nao pergunte o que pode ser obtido do codigo ou dos logs. Investigue primeiro.
-
-## 4. Diagnosticar
-
-Identifique a **root cause** (nao o sintoma). Apresente o diagnostico em 2-3 linhas antes de corrigir:
+Show the diagnosis before fixing:
 
 ```
-**Diagnostico:** <o que esta errado e por que>
-**Root cause:** <causa raiz no codigo — arquivo:linha>
-**Impacto:** <N arquivos afetados>
+**Diagnosis:** <what is wrong and why>
+**Root cause:** <file:line>
+**Impact:** <N files>
 ```
 
-### Avaliar complexidade
+More than 3 files, or an architectural change: stop and say "This bug is a symptom of something bigger. I suggest the Smart Flow (`/specify`)." Wait for the user.
 
-- **Se o fix afeta <= 3 arquivos e nao exige decisao arquitetural:** prossiga com o fix
-- **Se o fix afeta > 3 arquivos ou exige mudanca arquitetural:** pare e avise:
-  "Este bug e sintoma de um problema maior. Recomendo escalar para o Fluxo Smart (`/specify`) para tratar adequadamente."
-  Aguarde decisao do usuario.
+## 3. Fix
 
-## 5. Corrigir
+Smallest change that fixes the root cause, not the symptom: no refactoring nearby, no feature on the side.
 
-Aplique o fix com a menor superficie de mudanca possivel:
-
-1. **Se nao existe teste para o cenario:** crie um teste que reproduz o bug ANTES do fix (Red)
-2. **Aplique a correcao:** fix minimal e direto
-3. **Confirme que o teste passa** (Green)
-4. **Execute testes existentes** para garantir que nada quebrou
-
-Regras:
-- Fix no root cause, nao no sintoma
-- Nao refatore codigo adjacente — foque apenas no bug
-- Nao adicione features junto com o fix
-
-## 6. Verificar
-
-```bash
-# Execute testes relevantes — adapte ao projeto:
-# flutter test <path>
-# npm test -- <path>
-# pytest <path>
-```
-
-Apresente o resultado:
+1. No test covers the scenario: write one that reproduces the bug and watch it fail.
+2. Fix.
+3. Watch the test pass, then run the existing tests around it.
 
 ```
-**Fix aplicado:**
-- **Arquivo(s):** <lista de arquivos modificados>
-- **Teste:** <nome do teste> — PASS
-- **Regressao:** N testes existentes — todos PASS (ou detalhe falhas)
+**Fix:** <files>
+**Test:** <name> — PASS
+**Regression:** N tests — PASS (or the failures)
 ```
 
-## 7. Registrar lesson (se aplicavel)
+## 4. Lesson
 
-Se o bug revela um padrao que pode se repetir, registre em `~/.claude/projects/$PROJECT_NAME/lessons.md`:
+When the bug shows a pattern that can come back, append to `~/.claude/projects/$PROJECT_NAME/lessons.md` (create it if needed):
 
 ```markdown
-### <data> — <categoria>
-**Erro:** <padrao que causou o bug>
-**Correcao:** <o que foi feito>
-**Regra:** <regra preventiva para o futuro>
+### <date> — <category>
+**Error:** <the pattern>
+**Fix:** <what was done>
+**Rule:** <how to prevent it>
 ```
 
-Crie o arquivo se nao existir.
-
-## 8. Finalizar
-
-Apresente resumo do fix. Nao arquive ciclo (fix nao gera artefatos de workflow).
+A fix creates no flow artifacts and archives no cycle.

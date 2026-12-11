@@ -1,12 +1,10 @@
 ---
 name: auto
-description: Liga ou desliga o piloto automatico do Fluxo Smart
+description: Turns the Smart Flow autopilot on or off
 ---
 
-## Toggle Piloto Automatico
+1. Check whether `~/.claude/workflow/auto_mode.flag` exists.
+2. If it does: remove it and say "Autopilot **off**. The confirmations that depend on it, such as the kickoff triage and the split into phases, are asked again. Gates do not change: they never depend on the autopilot."
+3. If it does not: create it with the content `on` and say "Autopilot **on**. The flow moves through the stages without asking, phases included, and stops only at the hard stops: a BLOQUEANTE challenger verdict, `backtrack` or `blocked` from implement and verify, the kickoff check, reusing an existing branch, a `release/*` base, `reset --hard`, push and force. Gates are decided by `wf-report.py gate`, not by the autopilot: only `pr` asks, plus any gate listed in `~/.claude/workflow/gates.json`. Safety rules stay on."
 
-1. Verificar se o arquivo `~/.claude/workflow/auto_mode.flag` existe
-2. Se **existe**: remover o arquivo e informar "Piloto automatico **desativado**. As confirmacoes que dependem do piloto (como a classificacao do kickoff) voltam a ser pedidas. Os gates `spec`, `plan`, `tasks` e `pr` nao mudam: nao dependem do piloto."
-3. Se **nao existe**: criar o arquivo com conteudo `on` e informar "Piloto automatico **ativado**. O fluxo smart avancara as etapas sem pedir confirmacao, incluindo phases, e para nas paradas incondicionais: bloqueante do challenger, `backtrack`/`blocked` do implement e do verify, checagem 4a do kickoff, reuso de branch existente, base `release/*`, `reset --hard`, push e force. Cada parada vira um `AskUserQuestion`. O piloto nao decide os gates `spec`, `plan`, `tasks` e `pr`: quem decide e `wf-report.py gate` (`spec` e `pr` sempre perguntam; `plan` e `tasks` so com decisao em aberto, ou se listados em `~/.claude/workflow/gates.json`). Seguranca inviolavel continua ativa."
-
-Sempre mostrar o estado final apos o toggle.
+Always show the final state.

@@ -149,7 +149,7 @@ function qaPrompt(round) {
   return `Repo: ${A.project_path}
 Você é o gate G2 (QA) do ciclo. Devolva pela StructuredOutput com gate="G2".
 Mapa da org: se existir .map/index.md em ${A.project_path} ou numa pasta acima (nunca abaixo), leia o índice e as notas/gerados relevantes antes de buscar no código; nota STALE não é confiável; o mapa descreve origin/development.
-1. Leia os critérios de aceite em ${A.spec_path} e a "Estratégia de testes" em ${A.plan_path}.
+1. Leia os critérios de aceite em ${A.spec_path} e a seção "Test strategy" (ou "Estratégia de testes", em planos antigos) em ${A.plan_path}.
 2. Rode a suíte dos pacotes tocados (arquivos: \`bash ${BIN}/wf-checkpoint.sh changed ${A.project_path} ${A.base_checkpoint}\`).
 3. ${A.stack.g2_runtime || g2RuntimeStep()}
 4. Para cada critério: PASS / PARTIAL / FAIL / UNTESTABLE, com evidência (arquivo:linha, teste, ou o que observou no app). PASS só com evidência executada (teste que rodou, observação no app); leitura de código sem execução é UNTESTABLE. Não alegue execução de app, device ou golden sem artefato correspondente em evidence.
