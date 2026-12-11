@@ -1,10 +1,10 @@
 ---
 name: verify
 model: opus
-description: Etapa 5 do Fluxo Smart — G1 arquitetural do ciclo inteiro + G2 QA (critérios de aceite, testes, app rodando) via workflow smart-verify; reprovou → reentra na escada automaticamente
+description: Smart Flow stage 5 — G1 architecture review of the whole cycle plus G2 QA (acceptance criteria, tests, the running app) through the smart-verify workflow; a failure re-enters the ladder on its own.
 ---
 
-## 1. Detectar projeto
+## 1. Project
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 source ~/.claude/smart-flow/bin/get-project.sh
@@ -12,15 +12,9 @@ PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
 
-## 2. Pré-requisitos
+Read `current.json`, `spec.md`, `plan.md` and `tasks.md`. Pending tasks: "Run `/implement` first." No `exec.base_checkpoint`: the cycle did not go through `/implement`; stop and say so. Use the same stack profile as `/implement`.
 
-Leia `$WF_DIR/current.json`, `spec.md`, `plan.md`, `tasks.md`.
-- Tasks pendentes → "Há tasks pendentes. Rode `/implement` primeiro."
-- Sem `exec.base_checkpoint` → o ciclo não passou pelo `/implement` novo; pare e explique.
-
-Mesmo profile de stack do `/implement` (seção 3 de lá).
-
-## 3. Preparar run
+## 2. Prepare the run
 
 ```bash
 bash ~/.claude/smart-flow/bin/capture-metrics.sh start verify "$PROJECT_NAME" "$PROJECT_PATH"
@@ -28,106 +22,71 @@ RUN_ID="verify-$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_DIR="$WF_DIR/runs/$RUN_ID"
 mkdir -p "$RUN_DIR"
 bash ~/.claude/smart-flow/bin/wf-checkpoint.sh create "$PROJECT_PATH" > "$RUN_DIR/revision-start.tree"
-```
-
-`revision-start.tree` é a árvore que o verify vai julgar. O `persist` compara com a árvore no fim: se alguém mexeu no repo durante o verify, o resultado cai para `unverified` (`REVISION_CHANGED`). Não edite o repo entre o disparo e o `persist`.
-
-Relatório: início da etapa
-
-```bash
 python3 ~/.claude/smart-flow/bin/wf-report.py stage-start verify --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
 ```
 
-Antes de disparar, audite o harness na fase verify (inclui o `g2_device`: plataforma existe no repo e device conectado):
+`revision-start.tree` is the tree being judged. `persist` compares it with the tree at the end: if the repo changed meanwhile the result drops to `unverified` (`REVISION_CHANGED`). Do not edit the repo between starting the run and `persist`.
 
 ```bash
 python3 ~/.claude/smart-flow/bin/harness-audit.py --repo "$PROJECT_PATH" --stack <stack> --phase verify --quick --text
 ```
 
-- **FAIL** → não dispare: o G2 voltaria `inconclusive` e gastaria a rodada. Mostre os findings; device desconectado → peça para conectar e espere o OK; `G2-PLATFORM` → o `g2_device` fixo do profile não serve para este repo (use `auto`), decisão do usuário. `--fix` só com OK.
-- **major** → mostre e siga.
+- **FAIL**: do not start; G2 would come back `inconclusive` and burn a round. Show the findings. A disconnected device: ask the user to connect it and wait. `G2-PLATFORM`: the profile's fixed `g2_device` does not fit this repo (use `auto`), the user's call. `--fix` only with their OK.
+- **major**: show it and go on.
 
-Profile com `g2_device: "auto"` (Flutter): o harness descobre os alvos de runtime pelo repo. Cada app (`pubspec.yaml` + `lib/main.dart`, na raiz ou em subpasta de monorepo) vira um alvo por pasta de plataforma que tiver (`web/`, `macos/`, `ios/`, `android/`, `windows/`, `linux/`) e device conectado. Leia os alvos e passe-os em `stack.g2_targets` nos args do workflow; o G2 valida em todos:
+With `g2_device: "auto"`, list the runtime targets (one per app and platform folder with a connected device) and pass them as `stack.g2_targets`; G2 checks all of them. An empty list with the audit passing means a repo without a runnable app: G2 stays with the tests. `G2-TARGET-SKIP` (minor): show it and go on.
 
 ```bash
 python3 ~/.claude/smart-flow/bin/harness-audit.py --repo "$PROJECT_PATH" --stack <stack> --g2-targets
 ```
 
-Lista vazia com audit em PASS = repo sem app executável (só pacotes): o G2 fica nos testes. `G2-TARGET-SKIP` (minor) avisa plataforma do repo sem device conectado; mostre e siga.
+## 3. Start the workflow
 
-## 4. Disparar
+Write the args with **Write** to `$RUN_DIR/args.json` and run in the background (`run_in_background: true`):
 
-Grave os args abaixo com **Write** em `$RUN_DIR/args.json` (JSON, nunca interpolado em shell) e rode com a ferramenta Bash **em background** (`run_in_background: true`):
+```json
+{"project_path": "<PROJECT_PATH>", "workflow_dir": "<WF_DIR>", "run_dir": "<RUN_DIR>",
+ "stack_name": "flutter", "stack": {"...": "the profile"},
+ "base_checkpoint": "<exec.base_checkpoint>", "checkpoint": "<exec.checkpoint>",
+ "revision_start": "@<RUN_DIR>/revision-start.tree",
+ "plan_path": "<WF_DIR>/plan.md", "spec_path": "<WF_DIR>/spec.md", "lessons_path": "<when present>",
+ "tasks": ["every tasks.items entry, with tier/tier0/attempts/files_changed/tests/affects"],
+ "max_rounds": 2, "max_attempts": 5, "per_tier": 2}
+```
 
 ```bash
 bash ~/.claude/smart-flow/bin/wf-run.sh smart-verify --args-file "$RUN_DIR/args.json"
 ```
 
-O runner executa o workflow fora do Workflow tool: os agentes são sessões do Agent SDK em modo `auto` (`--permission-mode acceptEdits` numa conta sem auto mode); a reentrada roda o `smart-implement` no mesmo processo. O resultado vai para `$RUN_DIR/workflow-result.json` e o custo por agente para `$RUN_DIR/workflow-result.calls.json`.
+A re-entry runs `smart-implement` in the same process. Say it in one line and end the turn.
 
-Args:
+## 4. The result
 
-```json
-{
-  "project_path": "<PROJECT_PATH>",
-  "workflow_dir": "<WF_DIR>",
-  "run_dir": "<RUN_DIR>",
-  "stack_name": "flutter",
-  "stack": { "...profile..." },
-  "base_checkpoint": "<exec.base_checkpoint>",
-  "checkpoint": "<exec.checkpoint>",
-  "revision_start": "@<RUN_DIR>/revision-start.tree",
-  "plan_path": "<WF_DIR>/plan.md",
-  "spec_path": "<WF_DIR>/spec.md",
-  "lessons_path": "<se existir>",
-  "tasks": [ "...todos os tasks.items, com tier/tier0/attempts/files_changed/tests/affects..." ],
-  "max_rounds": 2,
-  "max_attempts": 5,
-  "per_tier": 2
-}
-```
-
-Informe em 1 linha e encerre o turno.
-
-## 5. Ao receber o resultado
-
-Saída diferente de 0 é falha do runner: mostre o fim do stderr e pare, sem persistir. Com saída 0, o runner já gravou `$RUN_DIR/workflow-result.json`; não edite `status`, `reason` nem `decision`. Persista e importe o run no relatório. O `persist` vincula o resultado à revisão e grava `exec.verify` no `current.json`; o status que vale é o do `result.json` persistido, não o que o workflow devolveu:
+A non-zero exit is the runner failing: show the end of stderr and stop without persisting. On exit 0, never edit `status`, `reason` or `decision` in the result. `persist` binds the result to the revision and writes `exec.verify`; the status that counts is the persisted one:
 
 ```bash
 python3 ~/.claude/smart-flow/bin/wf-event.py persist --run-dir "$RUN_DIR" --workflow-dir "$WF_DIR" --result-file "$RUN_DIR/workflow-result.json"
 python3 ~/.claude/smart-flow/bin/wf-report.py import-run verify --workflow-dir "$WF_DIR" --run-dir "$RUN_DIR" || true
+bash ~/.claude/smart-flow/bin/capture-metrics.sh end verify "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 
-Relatório:
+The decision is code (`decide` in `smart-verify.js`, fail-closed); you only report it. `verified` needs every G1 reviewer `pass`, G2 `pass`, at least one criterion PASS with evidence, no FAIL, PARTIAL or UNTESTABLE, and no critical or major finding.
 
 ```markdown
-## Verify — <status> · <decision.reason_code> (rodadas: N)
-
-Critérios: X PASS · Y FAIL · Z PARTIAL · W UNTESTABLE · revisão <decision.revision_id[:12]>
-
-### G1 — arquitetura
-| Reviewer | Veredito | Bloqueantes |
-|---|---|---|
-
-### G2 — critérios de aceite
-| # | Critério | Status | Evidência |
-|---|---|---|---|
-
-### Reentradas
-- r1: T2, V1 → done (T2 sonnet→opus)
+## Verify — <status> · <decision.reason_code> (rounds: N)
+Criteria: X PASS · Y FAIL · Z PARTIAL · W UNTESTABLE · revision <decision.revision_id[:12]>
+### G1 — architecture   (reviewer, verdict, blocking findings)
+### G2 — acceptance criteria   (criterion, status, evidence)
+### Re-entries   (r1: T2, V1 → done, T2 sonnet→opus)
 ```
 
-A decisão é do código (`decide` no `smart-verify.js`, fail-closed); você só relata. `verified` exige G1 todo `pass`, G2 `pass`, ao menos um critério PASS com evidência, nenhum FAIL/PARTIAL/UNTESTABLE e nenhum finding critical/major. Rode `capture-metrics.sh end verify` em qualquer status: ele grava `verified` só quando `exec.verify.status` é `verified`, senão `unverified`.
+- **verified**: tick the PASS criteria `[x]` in `spec.md`, then `/complete` (with the autopilot off, offer it first).
+- **unverified**: show `decision.reasons` and what each needs. `QA_SKIPPED`, `CRITERIA_UNTESTED`, `NO_POSITIVE_EVIDENCE`: human QA of the listed criteria. `G2_INCONCLUSIVE`, `G1_INCONCLUSIVE`: fix the environment (device, backend, credential) and run again. `G2_MALFORMED`, `NO_CRITERIA`: QA returned no valid criteria, run again. `G2_FAIL`, `G1_FAIL`, `CRITERIA_FAILED` without findings: the gate failed without saying where, run again or investigate. `REVISION_CHANGED`, `REVISION_UNBOUND`: the repo changed during verify, run again. Tick nothing. Hard stop even with the autopilot on: ask between running `/verify` again and going to `/complete`, which then closes only with a human exception.
+- **blocked** or **backtrack**: as in `/implement`, always as a hard stop.
 
-Por `status` do `result.json` persistido:
+List minor and nit findings at the end as non-blocking, with no task.
 
-- **verified** → marque os critérios PASS como `[x]` na `spec.md`. Auto on: siga para `/complete`. Auto off: "Verificado. Fechar o ciclo? `/complete`".
-- **unverified** → mostre `decision.reasons` e o que cada um pede: `QA_SKIPPED`/`CRITERIA_UNTESTED`/`NO_POSITIVE_EVIDENCE` → QA humano dos critérios listados; `G2_INCONCLUSIVE`/`G1_INCONCLUSIVE` → resolver ambiente (device, backend, credencial) e rodar de novo; `G2_MALFORMED`/`NO_CRITERIA` → o QA não devolveu critérios válidos, rode de novo; `G2_FAIL`/`G1_FAIL`/`CRITERIA_FAILED` sem findings → o gate reprovou sem dizer onde, rode de novo ou investigue; `REVISION_CHANGED`/`REVISION_UNBOUND` → o repo mudou durante o verify, rode de novo. Não marque nada na spec. Parada incondicional (`AskUserQuestion`, mesmo com auto on): rodar `/verify` de novo, ou seguir para `/complete` sabendo que ele só fecha com exceção humana.
-- **blocked / backtrack** → mesmo tratamento do `/implement` (diagnosis ToT, protocolo de desvio), sempre como `AskUserQuestion` (parada incondicional, mesmo com auto on). Nunca decida sozinho.
-
-Findings minor/nit dos reviewers: liste no fim como "não bloqueantes", sem abrir task.
-
-Relatório: fim da etapa. Escreva com **Write** um resumo de 3 a 10 linhas em `$WF_DIR/.stage-summary.md` (nunca interpole texto em shell) e rode (acrescente `--status blocked` em tudo que não for `verified`):
+Write a 3 to 10 line summary with **Write** to `$WF_DIR/.stage-summary.md` and run (add `--status blocked` for anything but `verified`):
 
 ```bash
 python3 ~/.claude/smart-flow/bin/wf-report.py stage-end verify --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true

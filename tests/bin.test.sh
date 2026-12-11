@@ -1329,7 +1329,7 @@ owner_of() { case $1 in spec) echo challenge ;; pr) echo complete ;; *) echo "$1
 table() {
   case $1 in
     approved|passed) echo skip ;;
-    open-clear) case $2 in plan|tasks) echo skip ;; *) echo ask ;; esac ;;
+    open-clear) case $2 in pr) echo ask ;; *) echo skip ;; esac ;;
     *) echo ask ;;
   esac
 }
@@ -1356,10 +1356,10 @@ gates_clear() {
   [ "$got" = "$want" ] || fail "gate: want '$want', got '$got' ($2)"
 }
 printf '{"required":["plan"]}' > "$GATE_HOME/.claude/workflow/gates.json"
-gates_clear "spec=ask plan=ask tasks=skip pr=ask " "gates.json adds plan to spec and pr"
+gates_clear "spec=skip plan=ask tasks=skip pr=ask " "gates.json adds plan to pr"
 for bad in '{"required":[]}' '{not json' '[]' '{"required":"plan"}' '{"required":[1]}' '{}'; do
   printf '%s' "$bad" > "$GATE_HOME/.claude/workflow/gates.json"
-  gates_clear "spec=ask plan=skip tasks=skip pr=ask " "empty or invalid gates.json: $bad"
+  gates_clear "spec=skip plan=skip tasks=skip pr=ask " "empty or invalid gates.json: $bad"
 done
 rm "$GATE_HOME/.claude/workflow/gates.json"
 
@@ -1591,7 +1591,7 @@ for s in implement verify; do
 done
 grep -q "wf-report.py findings challenge " "$SKILLS/challenge-spec/SKILL.md" || fail "challenge-spec: no findings"
 for s in specify; do
-  grep -q 'Resetar.*OK do usu.*wf-report.py reset' "$SKILLS/$s/SKILL.md" || fail "$s: reset must follow the Resetar OK"
+  grep -q "Reset, only after the user's OK.*wf-report.py reset" "$SKILLS/$s/SKILL.md" || fail "$s: reset must follow the Reset OK"
   [ "$(grep -c 'wf-report.py reset' "$SKILLS/$s/SKILL.md")" = "1" ] || fail "$s: reset outside the Resetar branch"
 done
 [ -z "$(grep -rln 'wf-report.py reset' "$SKILLS" | grep -v '/\(kickoff\|specify\)/' || true)" ] || fail "reset used outside kickoff/specify"
@@ -1603,37 +1603,42 @@ for pat in 'wf-report.py qa ' 'wf-report.py gate pr' '/pr-open --from-complete' 
   prev=$n
 done
 grep -q 'AskUserQuestion' "$C" || fail "complete: gate pr without AskUserQuestion"
-grep -q 'arquivo novo' "$C" || fail "complete: âncora dos pontos M- sem a numeração do arquivo novo"
+grep -q 'new file line numbers' "$C" || fail "complete: M- anchors without the new file numbering"
 # The private names live outside the repo (one fixed string per line); listing them here would publish them.
 PRIV_FILE="${PRIVATE_NAMES:-$HOME/.claude/private-names.txt}"
 if [ -f "$PRIV_FILE" ]; then
   [ -z "$(grep -rniF -f "$PRIV_FILE" "$SKILLS" "$REPO_ROOT/stacks"/*.json "$REPO_ROOT/workflows" "$REPO_ROOT/agents" || true)" ] || fail "private names in skills, stacks, workflows or agents"
 fi
 
-echo "- skills: gates ask the brief's decisions, no 'Seguir para', stage-start carries --session"
-for pair in challenge-spec:spec plan:plan tasks:tasks complete:pr; do
+echo "- skills: spec, plan and tasks pass their gate on their own; pr asks the brief's decisions"
+for pair in challenge-spec:spec plan:plan tasks:tasks; do
   s=${pair%%:*}; g=${pair#*:}; f="$SKILLS/$s/SKILL.md"; prev=0
-  for pat in 'gate-critic' "wf-report.py brief $g " "wf-report.py gate $g --workflow-dir" "wf-report.py answer $g "; do
+  st=$s; [ "$s" = challenge-spec ] && st=challenge
+  for pat in "wf-report.py stage-end $st " "\$WF_DIR/.gate-$g.json" "wf-report.py brief $g " "wf-report.py gate $g --workflow-dir" "answer $g --workflow-dir \"\$WF_DIR\" --approve"; do
     n=$(ln_of "$pat" "$f"); [ -n "$n" ] || fail "$s: missing '$pat'"
     [ "$n" -gt "$prev" ] || fail "$s: '$pat' out of order"
     prev=$n
   done
   [ "$(grep -c 'wf-report.py gate ' "$f")" = "1" ] || fail "$s: expected exactly one gate"
-  grep -q "\.gate-$g\.candidates\.json" "$f" || fail "$s: candidates file missing"
-  [ "$(grep -c 'Aprovar (Recomendado)' "$f")" = "1" ] || fail "$s: the single approval question must appear once"
-  [ "$(grep -c '`ask` sem perguntas' "$f")" = "1" ] || fail "$s: no single branch without questions"
-  m=$(ln_of '`ask` sem perguntas' "$f"); a=$(ln_of 'Aprovar (Recomendado)' "$f")
-  [ "$a" -gt "$m" ] && [ "$a" -le $((m + 4)) ] || fail "$s: the single approval question outside the branch without questions"
-  for opt in 'Ajustar' 'Rejeitar'; do
-    sed -n "${m},$((m + 8))p" "$f" | grep -q "$opt" || fail "$s: branch without questions lacks '$opt'"
-  done
-  [ "$(ln_of '`ask` com perguntas' "$f")" -lt "$m" ] || fail "$s: branch with questions must come first"
-  st=$s; [ "$s" = challenge-spec ] && st=challenge
-  for pat in 'resumo indisponível' 'rodadas esgotadas' 'Aprovar como está' 'Voltar à etapa anterior' 'Abortar' \
-             "Gate $g: passed, sem decisão em aberto" "wf-report.py show $g " "wf-report.py decision $st --workflow-dir \"\$WF_DIR\" --by user"; do
+  ! grep -q 'gate-critic\|candidates' "$f" || fail "$s: the critic only runs at the pr gate"
+  ! grep -q '"questions"' "$f" || fail "$s: an automatic gate writes no questions"
+  [ "$(grep -c 'Approve (Recommended)' "$f")" = "1" ] || fail "$s: the approval question must appear once"
+  for pat in "Gate $g: passed" 'summary unavailable' 'rodadas esgotadas' '**Adjust**' '**Reject**' 'gates.json' \
+             "wf-report.py decision $st --workflow-dir \"\$WF_DIR\" --by user"; do
     grep -qF -- "$pat" "$f" || fail "$s: missing '$pat'"
   done
-  ! grep -E 'wf-report\.py (brief|answer) ' "$f" | grep -q '|| true' || fail "$s: brief and answer run without || true"
+  ! grep -E 'python3 .*wf-report\.py (brief|answer) ' "$f" | grep -q '|| true' || fail "$s: brief and answer run without || true"
+done
+f="$C"; prev=0
+for pat in 'gate-critic' "wf-report.py brief pr " "wf-report.py gate pr --workflow-dir" "wf-report.py answer pr "; do
+  n=$(ln_of "$pat" "$f"); [ -n "$n" ] || fail "complete: missing '$pat'"
+  [ "$n" -gt "$prev" ] || fail "complete: '$pat' out of order"
+  prev=$n
+done
+[ "$(grep -c 'wf-report.py gate ' "$f")" = "1" ] || fail "complete: expected exactly one gate"
+grep -q "\.gate-pr\.candidates\.json" "$f" || fail "complete: candidates file missing"
+for pat in 'summary unavailable' 'rodadas esgotadas' "wf-report.py show pr " "wf-report.py decision complete --workflow-dir \"\$WF_DIR\" --by user"; do
+  grep -qF -- "$pat" "$f" || fail "complete: missing '$pat'"
 done
 [ -z "$(grep -rn 'wf-report.py gate ' "$SKILLS" | grep -v -- '--workflow-dir' || true)" ] || fail "gate called without --workflow-dir"
 grep -q 'wf-report.py reopen pr ' "$C" || fail "complete: change branch without reopen pr"
@@ -1645,27 +1650,25 @@ for s in specify challenge-spec plan tasks implement verify; do
   grep 'wf-report.py stage-start ' "$SKILLS/$s/SKILL.md" | grep -qv -- '--session "\$CLAUDE_FLOW_SESSION_ID"' && fail "$s: stage-start without --session"
 done
 grep -q 'gates.json' "$SKILLS/auto/SKILL.md" || fail "auto: does not explain gates"
-section_has() { sed -n "$(ln_of "$2" "$1"),$(ln_of "$3" "$1")p" "$1" | grep -qF -- "$4"; }
 P="$SKILLS/plan/SKILL.md"
-section_has "$P" '### 9a.' '### 9b.' '$WF_DIR/.gate-plan.map.json' || fail "plan: 9a does not write the map draft"
-section_has "$P" '### 9b.' '### 9c.' '$WF_DIR/.gate-plan.map.json' || fail "plan: 9b does not hand the map draft to the critic"
-section_has "$P" '### 9e.' '### 9f.' '$WF_DIR/.gate-plan.map.json' || fail "plan: 9e does not rewrite the map draft"
-section_has "$P" '### 9a.' '### 9b.' 'Arquivos impactados' || fail "plan: map draft not tied to the impacted files table"
-section_has "$P" '### 9c.' '### 9d.' 'wf-report: map' || fail "plan: drop-map not tied to the map refusal prefix"
-section_has "$P" '### 9c.' '### 9d.' 'mapa indisponível' || fail "plan: drop-map without warning"
-[ "$(grep -c 'wf-report.py brief plan .*--drop-map' "$P")" = "1" ] || fail "plan: expected one brief with --drop-map"
-G="$REPO_ROOT/agents/gate-critic.md"
-for pat in '8 peças' 'linguagem de produto' 'paths' 'M-' '"map"' '.gate-plan.map.json' '`edges[].label` 60' 'até 10 globs'; do
-  grep -qF -- "$pat" "$G" || fail "gate-critic: missing '$pat'"
+for pat in '"map"' 'Impacted files' 'wf-report: map' 'map unavailable' 'Up to 8 `nodes`' 'product language'; do
+  grep -qF -- "$pat" "$P" || fail "plan: missing '$pat'"
 done
-grep -F 'M-' "$G" | grep -q 'não confira' || fail "gate-critic: M- anchors must skip the diff check"
-grep -F 'M-' "$G" | grep -q 'cortáveis' || fail "gate-critic: M- points must be cuttable"
+[ "$(grep -c 'wf-report.py brief plan .*--drop-map' "$P")" = "1" ] || fail "plan: expected one brief with --drop-map"
+sec=$(grep -o 'seção "[0-9]*\. [^"]*" de ~/.claude/skills/plan/SKILL.md' "$REPO_ROOT/workflows/tot-plan.js" | sed 's/^seção "\(.*\)" de.*/\1/')
+[ -n "$sec" ] && grep -qxF "## $sec" "$P" || fail "tot-plan: the plan template section it names ('$sec') is not in the plan skill"
+sed -n "$(ln_of "## $sec" "$P"),\$p" "$P" | sed -n '2,/^## [0-9]/p' | grep -q '^## Decisions$' || fail "tot-plan: the named section holds no template"
+G="$REPO_ROOT/agents/gate-critic.md"
+grep -F 'M-' "$G" | grep -q 'Do not check' || fail "gate-critic: M- anchors must skip the diff check"
+grep -F 'M-' "$G" | grep -q 'can be cut' || fail "gate-critic: M- points must be cuttable"
+grep -q 'Never write `map`' "$G" || fail "gate-critic: map is the script's at the pr gate"
+! grep -qE 'gate `(spec|plan|tasks)`' "$G" || fail "gate-critic: only serves the pr gate"
 for pat in 'wf-report.py built-map --workflow-dir "$WF_DIR" --tree "@$WF_DIR/pr.tree" --repo "$PROJECT_PATH"' \
            'wf-report.py brief pr --workflow-dir' '--repo "$PROJECT_PATH"' 'unplanned' 'untouched' '`M-1`'; do
   grep -qF -- "$pat" "$C" || fail "complete: missing '$pat'"
 done
 grep -F 'wf-report.py brief pr ' "$C" | grep -qF -- '--repo "$PROJECT_PATH"' || fail "complete: brief pr without --repo"
-section_has "$C" '### 8a.' '### 8b.' 'built-map' || fail "complete: built-map outside 8a"
+sed -n "$(ln_of '### 7a.' "$C"),$(ln_of '### 7b.' "$C")p" "$C" | grep -q 'built-map' || fail "complete: built-map outside 8a"
 [ "$(ln_of 'pr.diff"' "$C")" -lt "$(ln_of 'wf-report.py built-map' "$C")" ] || fail "complete: built-map must follow pr.diff"
 [ "$(ln_of '"id": "C1"' "$C")" -lt "$(ln_of '`M-1`' "$C")" ] || fail "complete: map points must follow decision points"
 [ -z "$(grep -F '.gate-pr.json' "$C" | grep -E '`map`|"map"' || true)" ] || fail "complete: map must not go into .gate-pr.json"
@@ -1676,8 +1679,8 @@ SK="$(cd "$(dirname "$0")/.." && pwd)"
 grep -q "rev-parse --show-superproject-working-tree" "$SK/skills/adr/SKILL.md" || fail "adr: sem detecção de submódulo"
 grep -q "adr-candidates.md" "$SK/skills/adr/SKILL.md" || fail "adr: sem adr-candidates.md"
 grep -q "adr-candidates.md" "$SK/skills/complete/SKILL.md" || fail "complete: sem adr-candidates.md"
-grep -q "pt-BR" "$SK/agents/dev-implementer.md" || fail "dev-implementer: sem pt-BR"
-grep -q "repo inteiro" "$SK/agents/dev-implementer.md" || fail "dev-implementer: sem proibição de formatador no repo inteiro"
+grep -q "in the spec's language" "$SK/agents/dev-implementer.md" || fail "dev-implementer: output language not set"
+grep -q "on the whole repo" "$SK/agents/dev-implementer.md" || fail "dev-implementer: no ban on whole-repo formatters"
 
 echo "- wf-cycle: pause/resume flag current.json under the lock; archive files the cycle as abandoned"
 C=$(tmp); mkdir -p "$C/.claude/workflow/demo"

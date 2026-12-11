@@ -73,7 +73,7 @@ const base = `Repo: ${A.project_path}
 Spec aprovada: ${A.spec_path}
 Rules: ${A.project_path}/${A.rules_dir} · ADRs aceitos: ${A.project_path}/${A.adr_dir}/INDEX.md${A.lessons_path ? ` · Lessons: ${A.lessons_path}` : ''}
 Mapa da org: se existir .map/index.md em ${A.project_path} ou numa pasta acima (nunca abaixo), leia o índice e as notas/gerados relevantes antes de buscar no código; nota STALE não é confiável; o mapa descreve origin/development.
-Template obrigatório do plano: seção 7 de ~/.claude/skills/plan/SKILL.md (mesmas seções, mesmo limite de itens), incluindo a seção "Decisões" com ADRs citados.`
+Template obrigatório do plano: o bloco markdown da seção "5. Write the plan" de ~/.claude/skills/plan/SKILL.md (mesmos títulos de seção, em inglês, e mesmo limite de itens), incluindo a seção "Decisions" com ADRs citados.`
 
 phase('Branch')
 const candidates = (await parallel(ANGLES.map(([angle, brief]) => () =>
@@ -148,7 +148,7 @@ Sintetize o plano final a partir do candidato vencedor "${winner}" (candidato ${
 ${JSON.stringify(grafts)}
 
 Para cada enxerto, registre em grafts_applied se aplicou e por quê (aplique só o que melhora o vencedor sem contradizê-lo).
-Escreva o resultado em ${A.plan_path} seguindo o template. Na seção "Decisões", liste cada decisão-chave com as alternativas consideradas (dos ${n} candidatos) — elas viram ADRs propostos.
+Escreva o resultado em ${A.plan_path} seguindo o template. Na seção "Decisions", liste cada decisão-chave com as alternativas consideradas (dos ${n} candidatos) — elas viram ADRs propostos.
 
 Candidatos:
 ${listing}

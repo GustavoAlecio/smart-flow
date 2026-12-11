@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWorkflow } from "../wf-run.mjs";
-import { AGENTS_DIR, shExec } from "../workflow-runner.mjs";
+import { AGENTS_DIR, agentBody, shExec } from "../workflow-runner.mjs";
 
 function agentsDir(...names) {
   const dir = mkdtempSync(join(tmpdir(), "wf-agents-"));
@@ -47,4 +47,11 @@ test("shExec: returns the exit code and output instead of throwing", async () =>
 
 test("sdkAgent: agent bodies come from the agents Claude Code sees, not from this repo", () => {
   assert.equal(AGENTS_DIR, join(process.env.CLAUDE_HOME || join(homedir(), ".claude"), "agents"));
+});
+
+test("agentBody: a built-in agent has no file and appends nothing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agents-"));
+  assert.equal(agentBody("general-purpose", dir), undefined);
+  writeFileSync(join(dir, "qa.md"), "---\nname: qa\n---\n\nBody.\n");
+  assert.equal(agentBody("qa", dir), "Body.");
 });

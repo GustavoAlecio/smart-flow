@@ -1,10 +1,10 @@
 ---
 name: plan
 model: opus
-description: Etapa 2 do Fluxo Smart — gera plano tecnico detalhado baseado na especificacao aprovada
+description: Smart Flow stage 2 — writes the technical plan for the approved spec, grounded in the code, and passes the plan gate on its own with an architecture map.
 ---
 
-## 1. Detectar projeto
+## 1. Project
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 source ~/.claude/smart-flow/bin/get-project.sh
@@ -12,241 +12,141 @@ PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
 
-## 2. Verificar pre-requisito
+In prose below, `wf-report.py` stands for `python3 ~/.claude/smart-flow/bin/wf-report.py`.
 
-Leia `~/.claude/workflow/$PROJECT_NAME/spec.md`. Se nao existir, peca `/specify` primeiro.
-Leia `~/.claude/workflow/$PROJECT_NAME/current.json` para contexto do ciclo.
-
-## 3. Marcar spec como aprovada e capturar metricas
-
-Atualize `status` para `"spec_approved"` no `current.json` (a aprovação da spec é o gate `spec` do `/challenge-spec`, ou a invocação direta do `/plan`).
+Read `$WF_DIR/spec.md` (missing: ask for `/specify` first) and `$WF_DIR/current.json`. Set `status` to `"spec_approved"` in `current.json`: reaching `/plan` approves the spec.
 
 ```bash
 bash ~/.claude/smart-flow/bin/capture-metrics.sh start plan "$PROJECT_NAME" "$PROJECT_PATH"
-```
-Guarde o output como `STEP_START_TS`.
-
-Relatório: início da etapa
-
-```bash
 python3 ~/.claude/smart-flow/bin/wf-report.py stage-start plan --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
 ```
 
-## 4. Reconhecimento do codebase (OBRIGATORIO)
+## 2. Read the code first
 
-Antes de planejar, explore o codigo real. Nao planeje no vacuo.
+Never plan in a vacuum.
 
-1. **Convencoes do projeto:** leia `CLAUDE.md` do projeto (se existir) e `DESIGN.md` (se existir). Esses documentos definem padroes obrigatorios. **Mapa da org:** se existir `.map/index.md` no repo ou numa pasta acima (nunca procure abaixo), leia o índice e as notas/gerados relevantes antes de grep/`Explore`. Nota marcada STALE não é confiável: confira as âncoras. O mapa descreve `origin/development`; confira o diff da branch por cima.
-2. **Arquitetura existente:** explore os diretorios e arquivos mencionados na secao "Estado atual" da spec. Leia os arquivos-chave para entender patterns, abstracoes e convencoes do codebase.
-3. **Componentes reutilizaveis:** antes de propor criar algo novo, busque se ja existe componente similar no projeto (grep por nomes, patterns, widgets, services). Liste o que pode ser reutilizado.
-4. **Contratos existentes:** se a feature toca APIs, models, ou interfaces existentes, leia-os para entender os contratos atuais.
-5. **Rules e ADRs:** leia `.claude/rules/` do repo (as que casam com os paths prováveis) e rode `python3 ~/.claude/smart-flow/bin/adr-index.py match "$PROJECT_PATH" <arquivos prováveis>`. ADR `accepted` é restrição do plano; contrariar um exige propor supersede (`/adr supersede`), não ignorar.
+1. The project's `CLAUDE.md` and `DESIGN.md`, when present. If `.map/index.md` exists in the repo or a folder above (never below), read it and the relevant notes before searching; a note marked STALE needs its anchors checked. The map describes `origin/development`: the branch diff sits on top.
+2. The files the spec's "Current state" names, and the key files around them: patterns, abstractions, conventions.
+3. What already exists that the feature can reuse. Search before proposing anything new.
+4. The contracts the feature touches: APIs, models, interfaces.
+5. The repo's `.claude/rules/` that match the likely paths, and `python3 ~/.claude/smart-flow/bin/adr-index.py match "$PROJECT_PATH" <likely files>`. An `accepted` ADR binds the plan; going against one means proposing `/adr supersede`.
+6. `~/.claude/projects/$PROJECT_NAME/lessons.md`, when present: its rules are constraints of the plan.
 
-> O plano deve ser fundamentado no codigo real, nao em suposicoes.
+## 3. Check the spec against the code
 
-## 5. Consultar lessons learned
+If the spec assumes something the code does not have, misses a rule the code makes obvious, or has a criterion the code makes infeasible: fix `spec.md`, say what changed in one line per gap, and record it as a decision (Write `$WF_DIR/.decision.md`, then `wf-report.py decision plan --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true`). A gap that changes what will be delivered, not how, is a hard stop: ask the user with one `AskUserQuestion` before going on.
 
-Se `~/.claude/projects/$PROJECT_NAME/lessons.md` existir, leia-o e aplique as regras como constraints do plano. Erros documentados nao devem ser repetidos.
+## 4. Tree of Thoughts
 
-> Lessons sao cross-cycle (propriedade do projeto, nao do ciclo). Por isso vivem em `projects/`, nao em `workflow/` — sobrevivem ao `archive-cycle.sh`.
+Use the `tot-plan` workflow instead of planning alone when any of these holds: the user passed `--tot`; a contract changes (API, gRPC, WebSocket, schema, event) or a module or package is new; more than 8 files are touched; the spec asks for a structural decision worth an ADR (state, cache, real-time sync, navigation).
 
-## 6. Verificar coerencia com a spec (backtrack check)
+Announce it in one line ("Plan via ToT: <reason>"). Write the args with **Write** to `$WF_DIR/tot-plan-args.json` and run in the background (`run_in_background: true`):
 
-Apos explorar o codebase, verifique se a spec ainda faz sentido:
-
-- **A spec assume algo que nao existe no codigo?** (ex: menciona um componente que foi removido)
-- **Faltam regras de negocio que ficaram evidentes ao ler o codigo?**
-- **Algum criterio de aceite e inviavel dado o estado atual?**
-
-**Se encontrar gaps:**
-1. Liste os gaps encontrados claramente
-2. Proponha as correcoes necessarias na spec
-3. Pergunte: "Encontrei gaps na spec apos analisar o codebase. Posso atualizar a spec com as correcoes acima antes de prosseguir?"
-4. Se aprovado, atualize `spec.md` e continue
-5. Se rejeitado, siga com a spec original
-
-Se a spec foi atualizada por gaps do código, registre quais. Registre como decisão do orquestrador (best-effort): escreva o texto com **Write** em `$WF_DIR/.decision.md` e rode (acrescente `--mistake` se for um erro seu):
-
-```bash
-python3 ~/.claude/smart-flow/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true
+```json
+{ "project_path": "<PROJECT_PATH>", "spec_path": "<WF_DIR>/spec.md", "plan_path": "<WF_DIR>/plan.md",
+  "rules_dir": ".claude/rules", "adr_dir": "docs/adr", "lessons_path": "<when present>" }
 ```
-
-## 6b. Modo ToT (Tree of Thoughts orquestrado)
-
-Use o workflow `tot-plan` em vez de planejar sozinho quando **qualquer** um valer:
-- usuário passou `--tot`;
-- mudança de contrato (API, gRPC, WebSocket, schema, evento) ou novo módulo/package;
-- estimativa > 8 arquivos impactados;
-- a spec pede uma decisão estrutural que merece ADR (estado, cache, sincronização real-time, navegação).
-
-Sem gatilho, siga para a seção 7. Com gatilho, anuncie em 1 linha ("Plano via ToT: <motivo>"). Grave os args abaixo com **Write** em `$WF_DIR/tot-plan-args.json` (JSON, nunca interpolado em shell) e rode com a ferramenta Bash **em background** (`run_in_background: true`):
 
 ```bash
 bash ~/.claude/smart-flow/bin/wf-run.sh tot-plan --args-file "$WF_DIR/tot-plan-args.json" --out "$WF_DIR/tot-plan.json"
 ```
 
-O runner executa o workflow fora do Workflow tool: os agentes são sessões do Agent SDK em modo `auto` (`--permission-mode acceptEdits` numa conta sem auto mode). O resultado vai para `$WF_DIR/tot-plan.json` e o custo por agente para `$WF_DIR/tot-plan.calls.json`.
+A non-zero exit: show the end of stderr and plan alone (section 5). Otherwise show in up to 5 lines the winner and its score per angle (and `tie_break`), each judge's pick with claims checked and refuted, `same_winner` and the largest `total_spread`, grafts applied and suggested, and the reason when `degraded`. Check that `plan.md` follows the template below and go to section 6.
 
-Args:
-```json
-{ "project_path": "<PROJECT_PATH>", "spec_path": "<WF_DIR>/spec.md", "plan_path": "<WF_DIR>/plan.md",
-  "rules_dir": ".claude/rules", "adr_dir": "docs/adr", "lessons_path": "<se existir>" }
-```
-Quando o comando terminar (saída diferente de 0: mostre o fim do stderr e siga pela seção 7 sem ToT), o resultado inteiro está em `$WF_DIR/tot-plan.json` (o `/complete` usa os `adr_candidates`; o resto é a trilha de auditoria dos juízes). Mostre em até 5 linhas:
-- vencedor + placar por ângulo (+ `tie_break` se houver);
-- por juiz: escolha, nº de afirmações verificadas / refutadas (`agreement.claims_checked` / `claims_refuted`);
-- concordância: `same_winner` e o maior `total_spread`;
-- enxertos: aplicados / sugeridos (`grafts_applied`);
-- se `degraded`, diga o motivo (juiz faltando, `scored_all: false` ou `invalid_scores`) — o placar ficou menos confiável.
+## 5. Write the plan
 
-A visão agregada entre ciclos (os juízes valem o custo?) sai de `python3 ~/.claude/smart-flow/bin/tot-stats.py [--project NAME] [--list]`.
-
-Confira que o `plan.md` segue o template abaixo e pule para a seção 8.
-
-## 7. Gerar plano tecnico
-
-Crie `~/.claude/workflow/$PROJECT_NAME/plan.md` com exatamente este formato — **seja conciso, max 5 items por secao**:
+Write `$WF_DIR/plan.md` in this format, at most 5 items per section:
 
 ```markdown
-# Plano: <Nome da Feature>
+# Plan: <feature>
 
-## Visao geral
-<1-2 frases sobre abordagem>
+## Overview
+<1 or 2 sentences on the approach>
 
-## Componentes reutilizados
-- <componente existente> — <como sera usado>
-- <ou "Nenhum — tudo sera criado do zero">
+## Reused components
+- <existing component> — <how it is used>
 
-## Arquivos impactados
-| Arquivo | Acao | Motivo |
+## Impacted files
+| File | Action | Why |
 |---------|------|--------|
-| path/arquivo.ts | criar/editar/remover | motivo |
+| path/file.ts | create/edit/remove | why |
 
-## Mudancas de contrato
-- <APIs, schemas, tipos alterados — ou "Nenhum">
+## Contract changes
+- <APIs, schemas, types — or "None">
 
 ## Breaking changes
-- <ou "Nenhum">
+- <or "None">
 
-## Ordem de execucao
-1. <passo>
+## Execution order
+1. <step>
 
-## Riscos
-- <risco>: <mitigacao>
+## Risks
+- <risk>: <mitigation>
 
-## Estrategia de testes (TDD)
-| Criterio de aceite | Teste | Arquivo |
+## Test strategy (TDD)
+| Acceptance criterion | Test | File |
 |--------------------|-------|---------|
-| <da spec> | <describe/it> | <path> |
+| <from the spec> | <describe/it> | <path> |
 
-## Decisoes
-- <decisao> — segue [[NNNN-adr]] | nova (candidata a ADR): <alternativas descartadas>
-- <ou "Nenhuma decisao estrutural">
+## Decisions
+- <decision> — follows [[NNNN-adr]] | new (ADR candidate): <alternatives dropped>
 ```
 
-Os paths da "Estrategia de testes" viram o campo `tests` das tasks e são executados literalmente pelo G0 — use caminhos reais relativos ao repo.
+Keep the section names: `/tasks` and the agents look them up. The test paths become the tasks' `tests` and G0 runs them literally, so use real paths relative to the repo.
 
-## 8. Capturar metricas finais — EXECUTE AGORA (obrigatorio)
+## 6. Close the stage
+
 ```bash
 bash ~/.claude/smart-flow/bin/capture-metrics.sh end plan "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 
-Relatório: fim da etapa. Escreva com **Write** um resumo de 3 a 10 linhas em `$WF_DIR/.stage-summary.md` (nunca interpole texto em shell) e rode:
+Write a 3 to 10 line summary with **Write** to `$WF_DIR/.stage-summary.md` (never interpolate text into shell) and run:
 
 ```bash
 python3 ~/.claude/smart-flow/bin/wf-report.py stage-end plan --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
 ```
 
-## 9. Gate `plan`
+## 7. Gate `plan`
 
-Apresente o resumo do plano em 3-5 linhas.
+The gate passes on its own: the brief records the design and asks nothing (ADR 0001). Its map is what `/complete` later compares the built code against.
 
-O gate pergunta só as decisões em aberto do plano, não a aprovação do documento. Nunca leia `gates.json` nem o `report.json`: o script decide e entrega a pergunta pronta.
-
-### 9a. Candidatas
-
-Escreva com **Write** em `$WF_DIR/.gate-plan.candidates.json` uma lista JSON com as escolhas do plano que o usuário pode querer mudar (decisões da seção "Decisoes" com alternativa real, riscos cuja mitigação depende de preferência, desvios declarados da spec). Lista vazia (`[]`) se não houver:
+Write with **Write** to `$WF_DIR/.gate-plan.json`:
 
 ```json
-[{"id": "C1", "text": "<a decisão, em uma frase>",
-  "options": [{"id": "a", "label": "<curto>", "consequence": "<o que muda>"}, {"id": "b", "label": "...", "consequence": "..."}],
-  "assumed": "a", "prefers": {"author": "a"}}]
+{"summary": "<the design in 1 or 2 sentences>", "artifact": "plan.md",
+ "risks": [{"id": "R1", "text": "<risk and mitigation, one sentence>", "source": "author"}],
+ "map": {"summary": "<the design in one sentence>",
+  "nodes": [{"id": "n1", "label": "<piece>", "state": "new", "note": "<its role>", "paths": ["bin/x.py"]}],
+  "edges": [{"from": "n1", "to": "n2", "label": "<what flows>"}],
+  "approaches": [{"id": "a1", "label": "<way to do it>", "text": "<how>", "chosen": true}],
+  "gains": ["<what the chosen way gains>"], "costs": ["<what it gives up>"],
+  "ignore": ["tests/**"]}}
 ```
 
-`assumed` é a opção que o `plan.md` já assume.
-
-Mapa de arquitetura: só quando a tabela "Arquivos impactados" do `plan.md` tem ao menos uma linha, escreva também com **Write** o rascunho do mapa em `$WF_DIR/.gate-plan.map.json`, derivado do `plan.md` atual (nunca de uma rodada anterior). Tabela vazia: não há rascunho nesta rodada.
-
-```json
-{"summary": "<o desenho em uma frase>",
- "nodes": [{"id": "n1", "label": "<nome da peça>", "state": "new", "note": "<papel da peça>", "paths": ["bin/x.py"]}],
- "edges": [{"from": "n1", "to": "n2", "label": "<o que passa>"}],
- "approaches": [{"id": "a1", "label": "<forma de fazer>", "text": "<como seria>", "chosen": true}],
- "gains": ["<o que a escolhida ganha>"], "costs": ["<do que abre mão>"],
- "ignore": ["tests/**"]}
-```
-
-- `nodes`: peças que agrupam os arquivos da tabela por papel, não um nó por arquivo; `state` `new` (peça criada), `changed` (peça que muda) ou `existing` (já existe e só é usada). Peça `new` ou `changed` leva `paths`: 1 a 6 globs relativos à raiz do repo (`*` não atravessa `/`, `**` atravessa, `x/` cobre a pasta), sem `./`, `..` nem `\`, que casam os arquivos dela na tabela. `id` único, sem o prefixo `unplanned:`.
-- `approaches`: a forma escolhida (`chosen: true`) e até duas alternativas descartadas da seção "Decisoes"; `gains` e `costs` da escolhida, até 3 cada.
-- `ignore`: testes, fixtures e arquivos gerados que não são peça.
-
-### 9b. Crítico
-
-Spawne o agente `gate-critic` (Agent tool, `subagent_type: gate-critic`) com: gate `plan`, artefato `plan.md` (em `$WF_DIR`), candidatas `$WF_DIR/.gate-plan.candidates.json`, rascunho do mapa `$WF_DIR/.gate-plan.map.json` (só se você o escreveu nesta rodada) e saída `$WF_DIR/.gate-plan.json`. Não resuma o plano no prompt; ele lê.
-
-### 9c. Brief
-
-Sem `|| true`: a recusa é o sinal para o reenvio.
+- Up to 3 risks. No `questions`: each choice the plan makes on its own is a decision (section 3).
+- `map` only when "Impacted files" has a row, built from the current `plan.md`. Up to 8 `nodes`, one per piece of the design in product language, not one per file. `state` is `new`, `changed` or `existing`; `new` and `changed` carry 1 to 6 `paths`, globs relative to the repo root that match that piece's files in the table (`*` stops at `/`, `**` crosses it, `x/` is the folder; no `./`, `..` or `\`). Ids are unique and never start with `unplanned:`. Labels up to 32 characters and never a path, class or file name (`brief` refuses a `/`), notes up to 80, edge labels up to 60, globs up to 120.
+- `approaches`: the chosen one plus up to two dropped from "Decisions", exactly one `chosen`; `gains` and `costs` up to 3 each. `ignore` lists tests, fixtures and generated files that are no piece.
 
 ```bash
-python3 ~/.claude/smart-flow/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json" --candidates "$WF_DIR/.gate-plan.candidates.json"
+python3 ~/.claude/smart-flow/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json"
 ```
 
-- Saída 0: siga ao gate.
-- Saída 2 com `rodadas esgotadas` no stderr: vá para "Rodadas esgotadas" (9f).
-- Outra saída 2: reenvie o stderr ao `gate-critic` uma única vez (mesmo prompt + o stderr) e rode o `brief` de novo. Na segunda recusa:
-  - stderr começando com `wf-report: map`: rode o `brief` uma terceira vez, sem o mapa, e avise "mapa indisponível". Saída 0 segue ao gate; outra recusa segue sem bloco, como abaixo.
-    ```bash
-    python3 ~/.claude/smart-flow/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json" --candidates "$WF_DIR/.gate-plan.candidates.json" --drop-map
-    ```
-  - qualquer outra recusa: siga sem bloco. O gate devolve `ask` e você faz a pergunta única do ramo sem perguntas, avisando "resumo indisponível".
+Exit 2: fix the field the stderr names and run it once more. On a second refusal whose stderr starts with `wf-report: map`, run it a third time without the map and say "map unavailable":
 
-### 9d. Gate
+```bash
+python3 ~/.claude/smart-flow/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json" --drop-map
+```
+
+Any other second refusal: go on without a block and say "summary unavailable".
 
 ```bash
 python3 ~/.claude/smart-flow/bin/wf-report.py gate plan --workflow-dir "$WF_DIR"
 ```
 
-Qualquer saída diferente de `skip` é `ask`. Nos dois casos leia o bloco pronto:
+- `skip`: print the summary in 3 to 5 lines and `Gate plan: passed`, set `status` to `"plan_approved"` in `current.json` and run `/tasks`.
+- `ask` (the user listed `plan` in `~/.claude/workflow/gates.json`, or there is no block): print the `text_md` of `python3 ~/.claude/smart-flow/bin/wf-report.py show plan --workflow-dir "$WF_DIR"` and ask one `AskUserQuestion`, "Plan approved for tasks?":
+  - **Approve (Recommended)**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --approve`, set `status` to `"plan_approved"` and run `/tasks`.
+  - **Adjust**: the user writes the change in Other. Write it to `$WF_DIR/.gate-answer.md`, run `wf-report.py answer plan --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"`, apply it to `plan.md`, rebuild the brief file from it with `"changes": ["<what changed>"]` and run `brief` and `gate` again. When `brief` refuses with `rodadas esgotadas`, ask "Approve as is" or "Abort".
+  - **Reject**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --reject`, run `stage-end plan --status blocked` with the same `--summary-file` and stop.
 
-```bash
-python3 ~/.claude/smart-flow/bin/wf-report.py show plan --workflow-dir "$WF_DIR"
-```
-
-- `skip`: imprima o `text_md` do `show` e a linha `Gate plan: passed, sem decisão em aberto`; atualize `status` para `"plan_approved"` no `current.json` e execute `/tasks`.
-- **`ask` com perguntas** (`questions` do `show` não vazio): imprima o `text_md` e faça um `AskUserQuestion` com as `questions` do `show` como vieram (`header`, `question`, `options` com `label`/`description`, `multiSelect: false`); não reescreva, não reordene e não marque recomendação, o script já resolveu. Para cada resposta, ache o `id` da opção pelo `label` escolhido e grave:
-  ```bash
-  python3 ~/.claude/smart-flow/bin/wf-report.py answer plan --workflow-dir "$WF_DIR" --question <id da pergunta> --option <id da opção>
-  ```
-  Texto livre (Other): escreva-o com **Write** em `$WF_DIR/.gate-answer.md` e troque `--option <id>` por `--text-file "$WF_DIR/.gate-answer.md"`. Depois rode o `show` de novo: `approved` → atualize `status` para `"plan_approved"` e execute `/tasks`; `revising` → 9e.
-- **`ask` sem perguntas** (`questions` vazio, ou `{"status":"absent"}`): imprima o `text_md` (ou "resumo indisponível" sem bloco) e faça a pergunta única `AskUserQuestion` ("Plano aprovado para gerar as tasks?"):
-  - **Aprovar (Recomendado)**: `answer plan --workflow-dir "$WF_DIR" --approve`, atualize `status` para `"plan_approved"` no `current.json` e execute `/tasks` na mesma sessão.
-  - **Ajustar**: o usuário escreve o ajuste em Other; grave-o com **Write** em `$WF_DIR/.gate-answer.md`, rode `answer plan --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"` (leva a `revising`) e siga para 9e.
-  - **Rejeitar**: `answer plan --workflow-dir "$WF_DIR" --reject`, rode `stage-end plan --status blocked` (mesmo `--summary-file`), mantenha o `status` do `current.json` e encerre o turno.
-  - Sem bloco ("resumo indisponível") não há o que gravar com `answer`: Aprovar e Rejeitar seguem igual sem ele, e Ajustar aplica o texto no `plan.md` e repete o gate desde 9a.
-- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/smart-flow/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
-
-### 9e. Revising
-
-Revise o `plan.md` com as respostas (opções diferentes de `assumed` e textos livres), reescreva as candidatas e o rascunho do mapa `$WF_DIR/.gate-plan.map.json` a partir do `plan.md` revisado (9a) e chame o `gate-critic` (9b) dizendo o que mudou desde a rodada anterior, que vira `changes` (1 a 3 linhas). Rode o `brief` (9c), que grava a rodada seguinte, e o gate (9d) de novo.
-
-### 9f. Rodadas esgotadas
-
-O `brief` recusou a quarta rodada. Faça um `AskUserQuestion` com:
-- **Aprovar como está**: siga sem chamar o gate de novo; atualize `status` para `"plan_approved"` e execute `/tasks`.
-- **Voltar à etapa anterior**: rode `stage-end plan --status blocked` (mesmo `--summary-file`) e indique `/challenge-spec` para rever a spec.
-- **Abortar**: rode `stage-end plan --status blocked` e encerre o turno.
-
-A escolha vira `decision --by user` como acima.
-
-> **Nota:** quando o usuario aprovar o plano (confirmando ou executando `/tasks`), o `/tasks` deve setar `status` para `"plan_approved"` antes de iniciar.
+  Each answer is also a decision: Write it to `$WF_DIR/.decision.md` and run `python3 ~/.claude/smart-flow/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
