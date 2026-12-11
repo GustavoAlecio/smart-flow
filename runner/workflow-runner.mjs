@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,7 +36,10 @@ export function agentBody(type, dir) {
 
 // agent() for workflows outside the Workflow tool. Same contract the scripts rely on: null without throwing only
 // for a stop or an API error; any other failure throws, so the workflow judges it as a missing result.
-export function sdkAgent({ cwd, agentsDir = join(ROOT, "agents"), modelMap = {}, roleModels = {}, permissionMode = "bypassPermissions", env = {}, abortController, queryFn, log = () => {} }) {
+// The agents Claude Code sees: G1 reviewers come from other checkouts (e.g. claude-setup), not from this repo.
+export const AGENTS_DIR = join(process.env.CLAUDE_HOME || join(homedir(), ".claude"), "agents");
+
+export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModels = {}, permissionMode = "bypassPermissions", env = {}, abortController, queryFn, log = () => {} }) {
   let outTokens = 0;
   let cost = 0;
   const calls = [];

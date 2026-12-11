@@ -1,7 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { runWorkflow } from "../wf-run.mjs";
-import { shExec } from "../workflow-runner.mjs";
+import { AGENTS_DIR, shExec } from "../workflow-runner.mjs";
+
+function agentsDir(...names) {
+  const dir = mkdtempSync(join(tmpdir(), "wf-agents-"));
+  for (const n of names) writeFileSync(join(dir, `${n}.md`), `---\nname: ${n}\n---\nbody of ${n}\n`);
+  return dir;
+}
 
 const STACK = { rules_dir: ".claude/rules", adr_dir: "docs/adr", g1_task_reviewer: "flutter-architecture" };
 
@@ -21,7 +30,7 @@ test("runWorkflow: agents go through the SDK, G0 and rollback through exec, cost
     return { code: 0, stdout: "restored 1 path(s) to cp0", stderr: "" };
   };
   const args = { project_path: "/r", run_dir: "/d", stack_name: "flutter", stack: STACK, checkpoint: "cp0", plan_path: "p", spec_path: "s", tasks: [{ id: "T1", complexity: "S" }] };
-  const r = await runWorkflow({ name: "smart-implement", args, queryFn, exec });
+  const r = await runWorkflow({ name: "smart-implement", args, queryFn, exec, agentsDir: agentsDir("dev-implementer", "flutter-architecture") });
   assert.equal(r.result.status, "done");
   assert.equal(r.result.tasks[0].tier, "sonnet");
   assert.deepEqual(cmds, ["g0:T1#1", "g0:T1#2", "rollback:T1", "event:T1", "g0:T1#3"]);
@@ -34,4 +43,8 @@ test("shExec: returns the exit code and output instead of throwing", async () =>
   const exec = shExec({ cwd: "/" });
   assert.deepEqual(await exec("echo hi; echo err >&2; exit 3"), { code: 3, stdout: "hi\n", stderr: "err\n" });
   assert.equal((await exec("pwd")).stdout, "/\n");
+});
+
+test("sdkAgent: agent bodies come from the agents Claude Code sees, not from this repo", () => {
+  assert.equal(AGENTS_DIR, join(process.env.CLAUDE_HOME || join(homedir(), ".claude"), "agents"));
 });

@@ -11,8 +11,8 @@ import { loadWorkflow, sdkAgent, shExec } from "./workflow-runner.mjs";
 const MODES = new Set(["default", "acceptEdits", "bypassPermissions", "auto", "dontAsk"]);
 const STOP_GRACE_MS = 15000;
 
-export async function runWorkflow({ name, args, permissionMode = "auto", log = () => {}, queryFn, exec, abortController = new AbortController() }) {
-  const sdk = sdkAgent({ cwd: args.project_path, permissionMode, abortController, queryFn, log });
+export async function runWorkflow({ name, args, permissionMode = "auto", log = () => {}, queryFn, exec, agentsDir, abortController = new AbortController() }) {
+  const sdk = sdkAgent({ cwd: args.project_path, permissionMode, abortController, queryFn, log, ...(agentsDir ? { agentsDir } : {}) });
   const primitives = {
     agent: sdk.agent,
     exec: exec || shExec({ cwd: args.project_path, signal: abortController.signal, log }),
