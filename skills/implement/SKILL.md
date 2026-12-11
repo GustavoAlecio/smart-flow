@@ -24,7 +24,7 @@ Exit 1: show the errors, point to `/tasks` and stop; G0 would fail them by const
 
 ## 2. Stack and harness
 
-Pick the profile in `~/.claude/smart-flow/stacks/*.json` whose `detect` file exists at the repo root or at the package root nearest the `affects` (an app in `app/` counts). In a monorepo, take the folder where most `affects` fall. No profile matches: stop and name the missing stack; nothing runs without G0.
+Pick the profile in `~/.claude/smart-flow/stacks/*.json` whose `detect` file exists at the repo root or at the package root nearest the `affects` (an app in `app/` counts). A profile with `detect_regex` matches only when that file's content matches it, and it wins over a profile with the same `detect` and no regex (`flutter` over `dart-package` for a Flutter app). In a monorepo, take the folder where most `affects` fall. No profile matches: stop and name the missing stack; nothing runs without G0.
 
 ```bash
 python3 ~/.claude/smart-flow/bin/harness-audit.py --repo "$PROJECT_PATH" --stack <stack> --phase kickoff --text

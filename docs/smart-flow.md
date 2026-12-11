@@ -113,11 +113,12 @@ Unconditional stops (a blocking challenge, `backtrack`, `blocked`, an existing b
 
 ## Stack profiles
 
-`stacks/<name>.json` tells the workflow how a stack is gated. `/implement` picks the profile whose `detect` file exists at the repo root.
+`stacks/<name>.json` tells the workflow how a stack is gated. `/implement` picks the profile whose `detect` file exists at the repo root. Profiles may share a marker: `detect_regex` narrows one to files whose content matches, and the narrower profile wins (`flutter` needs `sdk: flutter` in `pubspec.yaml`; `dart-package` takes the rest).
 
 ```json
 {
   "detect": ["pubspec.yaml"],
+  "detect_regex": "^\\s+sdk:\\s*['\"]?flutter['\"]?\\s*$",
   "autofix": [["dart", "format", "{files}"]],
   "codegen": { "when_regex": "^part '.*\\.(freezed|g)\\.dart';", "cmd": ["dart", "run", "build_runner", "build", "--delete-conflicting-outputs"] },
   "analyze": { "cmd": ["dart", "analyze", "--format=machine", "{files}"], "parser": "dart_machine" },
