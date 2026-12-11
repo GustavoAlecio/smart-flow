@@ -51,5 +51,5 @@
   "g2_device": "local-cli",
   "rules_dir": ".claude/rules",
   "adr_dir": "docs/adr",
-  "g2_runtime": "CLI Python offline em poc/: valide pelos testes pytest e por `uv run poc <comando> --replay tests/data/replay`. Coleta real contra a Pluggy, consentimentos e exportação de arquivos nos bancos são manuais: critério que só se prova com conta real é UNTESTABLE."
+  "g2_runtime": "Python package or CLI: prove each criterion with the pytest suite and, for a CLI, by running it with `uv run <script> ...`. A criterion that needs a real external account or service is UNTESTABLE."
 }
