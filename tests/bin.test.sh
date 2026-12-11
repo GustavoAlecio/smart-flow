@@ -1574,6 +1574,25 @@ REPO_ROOT="$(cd "$BIN/.." && pwd)"
 [ -z "$(git -C "$REPO_ROOT" ls-files stacks/ | grep '\.env$' || true)" ] || fail "stacks/*.env tracked"
 git -C "$REPO_ROOT" check-ignore -q stacks/go.env || fail "stacks/*.env not gitignored"
 python3 -c "import json,sys; g=json.load(open(sys.argv[1])); r=g['g2_runtime']; assert 'APNs' not in r and 'internal/' not in r" "$REPO_ROOT/stacks/go.json" || fail "go.json g2_runtime not generic"
+echo "- stacks: profiles sharing a detect marker are told apart by detect_regex"
+python3 - "$REPO_ROOT/stacks" <<'PYS' || fail "stack detection ambiguous"
+import json, pathlib, re, sys
+profiles = {p.stem: json.loads(p.read_text()) for p in pathlib.Path(sys.argv[1]).glob("*.json")}
+by_marker = {}
+for name, p in profiles.items():
+    for m in p["detect"]:
+        by_marker.setdefault(m, []).append(name)
+for m, names in by_marker.items():
+    plain = [n for n in names if "detect_regex" not in profiles[n]]
+    assert len(plain) <= 1, f"{m}: {plain} have no detect_regex"
+rx = re.compile(profiles["flutter"]["detect_regex"], re.M)
+assert rx.search("dependencies:\n  flutter:\n    sdk: flutter\n")
+assert rx.search("dependencies:\n  flutter:\n    sdk: 'flutter'\n")
+assert not rx.search("name: pkg\nenvironment:\n  sdk: ^3.4.0\n")
+assert rx.search("dependencies:\n  flutter:\n    sdk: flutter  # pinned\n")
+assert rx.search("dependencies:\n  flutter: {sdk: flutter}\n")
+assert not rx.search("dependencies:\n  x:\n    sdk: flutter_tools\n")
+PYS
 
 echo "- to-slug: accents are transliterated"
 [ "$(bash "$BIN/to-slug.sh" "Mínimo Ação — Phase 3g.3")" = "minimo-acao-phase-3g-3" ] || fail "to-slug"
