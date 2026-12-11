@@ -1655,6 +1655,9 @@ for pat in '"map"' 'Impacted files' 'wf-report: map' 'map unavailable' 'Up to 8 
   grep -qF -- "$pat" "$P" || fail "plan: missing '$pat'"
 done
 [ "$(grep -c 'wf-report.py brief plan .*--drop-map' "$P")" = "1" ] || fail "plan: expected one brief with --drop-map"
+sec=$(grep -o 'seção "[0-9]*\. [^"]*" de ~/.claude/skills/plan/SKILL.md' "$REPO_ROOT/workflows/tot-plan.js" | sed 's/^seção "\(.*\)" de.*/\1/')
+[ -n "$sec" ] && grep -qxF "## $sec" "$P" || fail "tot-plan: the plan template section it names ('$sec') is not in the plan skill"
+sed -n "$(ln_of "## $sec" "$P"),\$p" "$P" | sed -n '2,/^## [0-9]/p' | grep -q '^## Decisions$' || fail "tot-plan: the named section holds no template"
 G="$REPO_ROOT/agents/gate-critic.md"
 grep -F 'M-' "$G" | grep -q 'Do not check' || fail "gate-critic: M- anchors must skip the diff check"
 grep -F 'M-' "$G" | grep -q 'can be cut' || fail "gate-critic: M- points must be cuttable"
