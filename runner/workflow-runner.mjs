@@ -30,7 +30,11 @@ export function shExec({ cwd, signal, log = () => {} }) {
     });
 }
 
+// Built-in Claude Code agents have no file: their prompt is the claude_code preset itself.
+const BUILTIN_AGENTS = new Set(["general-purpose"]);
+
 export function agentBody(type, dir) {
+  if (BUILTIN_AGENTS.has(type)) return undefined;
   return readFileSync(join(dir, `${type}.md`), "utf8").replace(/^---\n[\s\S]*?\n---\n/, "").trim();
 }
 
