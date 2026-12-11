@@ -18,7 +18,7 @@ const RANK = { haiku: 0, sonnet: 1, opus: 2, fable: 3 }
 const BLOCKING = ['critical', 'major']
 const MAX_ATTEMPTS = A.max_attempts || 5
 const PER_TIER = A.per_tier || 2
-const BIN = '~/.claude/bin'
+const BIN = '~/.claude/smart-flow/bin'
 
 const atLeast = (floor, tier) => (RANK[tier] >= RANK[floor] ? tier : floor)
 const nextTier = t => LADDER[RANK[t] + 1] || 'human'

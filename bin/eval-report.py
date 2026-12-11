@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Compares eval variants from engine/eval.mjs results.
+Compares eval variants from runner/eval.mjs results.
 
   eval-report.py DIR [DIR...] [--baseline NAME] [--json]
 

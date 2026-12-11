@@ -18,7 +18,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-STACKS = Path.home() / ".claude" / "stacks"
+STACKS = Path.home() / ".claude" / "smart-flow" / "stacks"
 FVM_VERSIONS = Path.home() / "fvm" / "versions"
 TAIL = 2000
 PLATFORM_DIRS = {"ios": "ios", "darwin": "macos", "android": "android", "web": "web", "linux": "linux", "windows": "windows"}
@@ -336,7 +336,7 @@ def check_g2_device(prof, repo, phase, out):
     if pdir and not (repo / pdir).is_dir():
         sev = "critical" if phase == "verify" else "major"
         out.append(finding("G2-PLATFORM", sev, f"g2_device={device} roda em {pdir}, mas o repo não tem {pdir}/: G2 em runtime não sobe",
-                           f"~/.claude/stacks/{prof['name']}.json"))
+                           f"~/.claude/smart-flow/stacks/{prof['name']}.json"))
     elif phase == "verify" and not dev:
         out.append(finding("G2-DEVICE", "critical", f"g2_device={device} não está conectado (flutter devices)"))
 

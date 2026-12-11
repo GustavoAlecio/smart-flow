@@ -7,7 +7,7 @@ description: Etapa 2 do Fluxo Smart — gera plano tecnico detalhado baseado na 
 ## 1. Detectar projeto
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-source ~/.claude/bin/get-project.sh
+source ~/.claude/smart-flow/bin/get-project.sh
 PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
@@ -22,14 +22,14 @@ Leia `~/.claude/workflow/$PROJECT_NAME/current.json` para contexto do ciclo.
 Atualize `status` para `"spec_approved"` no `current.json` (a aprovação da spec é o gate `spec` do `/challenge-spec`, ou a invocação direta do `/plan`).
 
 ```bash
-bash ~/.claude/bin/capture-metrics.sh start plan "$PROJECT_NAME" "$PROJECT_PATH"
+bash ~/.claude/smart-flow/bin/capture-metrics.sh start plan "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 Guarde o output como `STEP_START_TS`.
 
 Relatório: início da etapa
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-start plan --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-start plan --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
 ```
 
 ## 4. Reconhecimento do codebase (OBRIGATORIO)
@@ -40,7 +40,7 @@ Antes de planejar, explore o codigo real. Nao planeje no vacuo.
 2. **Arquitetura existente:** explore os diretorios e arquivos mencionados na secao "Estado atual" da spec. Leia os arquivos-chave para entender patterns, abstracoes e convencoes do codebase.
 3. **Componentes reutilizaveis:** antes de propor criar algo novo, busque se ja existe componente similar no projeto (grep por nomes, patterns, widgets, services). Liste o que pode ser reutilizado.
 4. **Contratos existentes:** se a feature toca APIs, models, ou interfaces existentes, leia-os para entender os contratos atuais.
-5. **Rules e ADRs:** leia `.claude/rules/` do repo (as que casam com os paths prováveis) e rode `python3 ~/.claude/bin/adr-index.py match "$PROJECT_PATH" <arquivos prováveis>`. ADR `accepted` é restrição do plano; contrariar um exige propor supersede (`/adr supersede`), não ignorar.
+5. **Rules e ADRs:** leia `.claude/rules/` do repo (as que casam com os paths prováveis) e rode `python3 ~/.claude/smart-flow/bin/adr-index.py match "$PROJECT_PATH" <arquivos prováveis>`. ADR `accepted` é restrição do plano; contrariar um exige propor supersede (`/adr supersede`), não ignorar.
 
 > O plano deve ser fundamentado no codigo real, nao em suposicoes.
 
@@ -68,7 +68,7 @@ Apos explorar o codebase, verifique se a spec ainda faz sentido:
 Se a spec foi atualizada por gaps do código, registre quais. Registre como decisão do orquestrador (best-effort): escreva o texto com **Write** em `$WF_DIR/.decision.md` e rode (acrescente `--mistake` se for um erro seu):
 
 ```bash
-python3 ~/.claude/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true
 ```
 
 ## 6b. Modo ToT (Tree of Thoughts orquestrado)
@@ -82,7 +82,7 @@ Use o workflow `tot-plan` em vez de planejar sozinho quando **qualquer** um vale
 Sem gatilho, siga para a seção 7. Com gatilho, anuncie em 1 linha ("Plano via ToT: <motivo>"). Grave os args abaixo com **Write** em `$WF_DIR/tot-plan-args.json` (JSON, nunca interpolado em shell) e rode com a ferramenta Bash **em background** (`run_in_background: true`):
 
 ```bash
-bash ~/.claude/bin/wf-run.sh tot-plan --args-file "$WF_DIR/tot-plan-args.json" --out "$WF_DIR/tot-plan.json"
+bash ~/.claude/smart-flow/bin/wf-run.sh tot-plan --args-file "$WF_DIR/tot-plan-args.json" --out "$WF_DIR/tot-plan.json"
 ```
 
 O runner executa o workflow fora do Workflow tool: os agentes são sessões do Agent SDK em modo `auto` (`--permission-mode acceptEdits` numa conta sem auto mode). O resultado vai para `$WF_DIR/tot-plan.json` e o custo por agente para `$WF_DIR/tot-plan.calls.json`.
@@ -99,7 +99,7 @@ Quando o comando terminar (saída diferente de 0: mostre o fim do stderr e siga 
 - enxertos: aplicados / sugeridos (`grafts_applied`);
 - se `degraded`, diga o motivo (juiz faltando, `scored_all: false` ou `invalid_scores`) — o placar ficou menos confiável.
 
-A visão agregada entre ciclos (os juízes valem o custo?) sai de `python3 ~/.claude/bin/tot-stats.py [--project NAME] [--list]`.
+A visão agregada entre ciclos (os juízes valem o custo?) sai de `python3 ~/.claude/smart-flow/bin/tot-stats.py [--project NAME] [--list]`.
 
 Confira que o `plan.md` segue o template abaixo e pule para a seção 8.
 
@@ -148,13 +148,13 @@ Os paths da "Estrategia de testes" viram o campo `tests` das tasks e são execut
 
 ## 8. Capturar metricas finais — EXECUTE AGORA (obrigatorio)
 ```bash
-bash ~/.claude/bin/capture-metrics.sh end plan "$PROJECT_NAME" "$PROJECT_PATH"
+bash ~/.claude/smart-flow/bin/capture-metrics.sh end plan "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 
 Relatório: fim da etapa. Escreva com **Write** um resumo de 3 a 10 linhas em `$WF_DIR/.stage-summary.md` (nunca interpole texto em shell) e rode:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-end plan --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-end plan --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
 ```
 
 ## 9. Gate `plan`
@@ -199,7 +199,7 @@ Spawne o agente `gate-critic` (Agent tool, `subagent_type: gate-critic`) com: ga
 Sem `|| true`: a recusa é o sinal para o reenvio.
 
 ```bash
-python3 ~/.claude/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json" --candidates "$WF_DIR/.gate-plan.candidates.json"
+python3 ~/.claude/smart-flow/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json" --candidates "$WF_DIR/.gate-plan.candidates.json"
 ```
 
 - Saída 0: siga ao gate.
@@ -207,26 +207,26 @@ python3 ~/.claude/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$
 - Outra saída 2: reenvie o stderr ao `gate-critic` uma única vez (mesmo prompt + o stderr) e rode o `brief` de novo. Na segunda recusa:
   - stderr começando com `wf-report: map`: rode o `brief` uma terceira vez, sem o mapa, e avise "mapa indisponível". Saída 0 segue ao gate; outra recusa segue sem bloco, como abaixo.
     ```bash
-    python3 ~/.claude/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json" --candidates "$WF_DIR/.gate-plan.candidates.json" --drop-map
+    python3 ~/.claude/smart-flow/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json" --candidates "$WF_DIR/.gate-plan.candidates.json" --drop-map
     ```
   - qualquer outra recusa: siga sem bloco. O gate devolve `ask` e você faz a pergunta única do ramo sem perguntas, avisando "resumo indisponível".
 
 ### 9d. Gate
 
 ```bash
-python3 ~/.claude/bin/wf-report.py gate plan --workflow-dir "$WF_DIR"
+python3 ~/.claude/smart-flow/bin/wf-report.py gate plan --workflow-dir "$WF_DIR"
 ```
 
 Qualquer saída diferente de `skip` é `ask`. Nos dois casos leia o bloco pronto:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py show plan --workflow-dir "$WF_DIR"
+python3 ~/.claude/smart-flow/bin/wf-report.py show plan --workflow-dir "$WF_DIR"
 ```
 
 - `skip`: imprima o `text_md` do `show` e a linha `Gate plan: passed, sem decisão em aberto`; atualize `status` para `"plan_approved"` no `current.json` e execute `/tasks`.
 - **`ask` com perguntas** (`questions` do `show` não vazio): imprima o `text_md` e faça um `AskUserQuestion` com as `questions` do `show` como vieram (`header`, `question`, `options` com `label`/`description`, `multiSelect: false`); não reescreva, não reordene e não marque recomendação, o script já resolveu. Para cada resposta, ache o `id` da opção pelo `label` escolhido e grave:
   ```bash
-  python3 ~/.claude/bin/wf-report.py answer plan --workflow-dir "$WF_DIR" --question <id da pergunta> --option <id da opção>
+  python3 ~/.claude/smart-flow/bin/wf-report.py answer plan --workflow-dir "$WF_DIR" --question <id da pergunta> --option <id da opção>
   ```
   Texto livre (Other): escreva-o com **Write** em `$WF_DIR/.gate-answer.md` e troque `--option <id>` por `--text-file "$WF_DIR/.gate-answer.md"`. Depois rode o `show` de novo: `approved` → atualize `status` para `"plan_approved"` e execute `/tasks`; `revising` → 9e.
 - **`ask` sem perguntas** (`questions` vazio, ou `{"status":"absent"}`): imprima o `text_md` (ou "resumo indisponível" sem bloco) e faça a pergunta única `AskUserQuestion` ("Plano aprovado para gerar as tasks?"):
@@ -234,7 +234,7 @@ python3 ~/.claude/bin/wf-report.py show plan --workflow-dir "$WF_DIR"
   - **Ajustar**: o usuário escreve o ajuste em Other; grave-o com **Write** em `$WF_DIR/.gate-answer.md`, rode `answer plan --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"` (leva a `revising`) e siga para 9e.
   - **Rejeitar**: `answer plan --workflow-dir "$WF_DIR" --reject`, rode `stage-end plan --status blocked` (mesmo `--summary-file`), mantenha o `status` do `current.json` e encerre o turno.
   - Sem bloco ("resumo indisponível") não há o que gravar com `answer`: Aprovar e Rejeitar seguem igual sem ele, e Ajustar aplica o texto no `plan.md` e repete o gate desde 9a.
-- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
+- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/smart-flow/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
 
 ### 9e. Revising
 

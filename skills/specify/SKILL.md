@@ -7,7 +7,7 @@ description: Etapa 1 do Fluxo Smart — analisa a descricao do usuario e gera do
 ## 1. Detectar projeto
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-source ~/.claude/bin/get-project.sh
+source ~/.claude/smart-flow/bin/get-project.sh
 PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
@@ -18,7 +18,7 @@ Diretorio de workflow: `~/.claude/workflow/$PROJECT_NAME/`
 **Caso A — spec.md ja existe (fluxo em andamento):**
 Pare e pergunte: "Ja existe um fluxo em andamento em **PROJECT_NAME**. Continuar (`/status`) ou Resetar?"
 - Continuar → encerre, sugira `/status`
-- Resetar → só depois do OK do usuário: rode `python3 ~/.claude/bin/wf-report.py reset --workflow-dir "$WF_DIR" || true` (precisa do `current.json` ainda existente), depois delete `spec.md`, `plan.md`, `tasks.md`, `current.json` e prossiga
+- Resetar → só depois do OK do usuário: rode `python3 ~/.claude/smart-flow/bin/wf-report.py reset --workflow-dir "$WF_DIR" || true` (precisa do `current.json` ainda existente), depois delete `spec.md`, `plan.md`, `tasks.md`, `current.json` e prossiga
 
 **Caso B — phases.md existe mas spec.md nao (continuacao de phases):**
 Leia `~/.claude/workflow/$PROJECT_NAME/phases.md`, encontre a primeira phase com `[ ]` e prossiga gerando spec para ela.
@@ -28,7 +28,7 @@ Avise: "Continuando com **Phase N: <nome>** do escopo dividido."
 
 ## 3. Capturar metricas de inicio — EXECUTE AGORA
 ```bash
-bash ~/.claude/bin/capture-metrics.sh start specify "$PROJECT_NAME" "$PROJECT_PATH"
+bash ~/.claude/smart-flow/bin/capture-metrics.sh start specify "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 Guarde o output como `STEP_START_TS`.
 
@@ -107,7 +107,7 @@ Salve em `~/.claude/workflow/$PROJECT_NAME/spec.md`:
 
 ## 7. Capturar metricas finais — EXECUTE AGORA (obrigatorio)
 ```bash
-bash ~/.claude/bin/capture-metrics.sh end specify "$PROJECT_NAME" "$PROJECT_PATH"
+bash ~/.claude/smart-flow/bin/capture-metrics.sh end specify "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 
 ## 8. Salvar current.json
@@ -143,13 +143,13 @@ Depois rode o script de metricas end novamente se o current.json nao existia ant
 Relatório: início da etapa (só aqui o `current.json` já existe).
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-start specify --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-start specify --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
 ```
 
 Se dividiu o escopo em phases, registre a divisão. Registre como decisão do orquestrador (best-effort): escreva o texto com **Write** em `$WF_DIR/.decision.md` e rode (acrescente `--mistake` se for um erro seu):
 
 ```bash
-python3 ~/.claude/bin/wf-report.py decision specify --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py decision specify --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true
 ```
 
 ## 9. Verificar piloto automatico e finalizar
@@ -157,7 +157,7 @@ python3 ~/.claude/bin/wf-report.py decision specify --workflow-dir "$WF_DIR" --b
 Relatório: fim da etapa. Escreva com **Write** um resumo de 3 a 10 linhas em `$WF_DIR/.stage-summary.md` (nunca interpole texto em shell) e rode:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-end specify --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-end specify --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
 ```
 
 

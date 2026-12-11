@@ -14,7 +14,7 @@ Leia a spec inteira e o código que ela cita na seção "Estado atual" antes de 
 2. **Regra de negócio implícita.** Estados que a spec não cobre: vazio, erro de rede, sessão expirada, usuário sem permissão/assinatura, dado parcial em tempo real, reconexão de WebSocket/stream.
 3. **Contradição com o código.** A spec assume componente, endpoint ou contrato que não existe ou funciona diferente. Cite arquivo:linha.
 4. **Escopo escondido.** Itens que parecem pequenos e não são: migração de dado, l10n, analytics, deep link, feature flag, mudança de contrato que afeta outro app.
-5. **Conflito com ADR ou rule.** Rode `python3 ~/.claude/bin/adr-index.py match <repo> <arquivos citados>` e confira.
+5. **Conflito com ADR ou rule.** Rode `python3 ~/.claude/smart-flow/bin/adr-index.py match <repo> <arquivos citados>` e confira.
 6. **Fora do escopo frouxo.** O que deveria estar em "Fora do escopo" e não está.
 
 ## Saída

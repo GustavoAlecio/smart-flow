@@ -7,7 +7,7 @@ description: Etapa final do Fluxo Smart — após verify aprovado, propõe ADRs,
 ## 1. Detectar projeto
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-source ~/.claude/bin/get-project.sh
+source ~/.claude/smart-flow/bin/get-project.sh
 PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
@@ -15,7 +15,7 @@ WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ### Guarda de encerramento (determinística)
 
 ```bash
-python3 ~/.claude/bin/wf_gate.py complete-check --workflow-dir "$WF_DIR" --repo "$PROJECT_PATH"
+python3 ~/.claude/smart-flow/bin/wf_gate.py complete-check --workflow-dir "$WF_DIR" --repo "$PROJECT_PATH"
 ```
 
 Saída 0: siga (`human_override: true` quer dizer que o ciclo fecha por exceção humana, não como verificado; diga isso no resumo e no PR). Saída 1: mostre `reason_code` e pare antes de qualquer outro passo. O arquivamento do passo 10 roda a mesma guarda e recusa sem ela; não existe caminho alternativo.
@@ -23,7 +23,7 @@ Saída 0: siga (`human_override: true` quer dizer que o ciclo fecha por exceçã
 - `REVISION_CHANGED` → o código mudou depois do verify: rode `/verify` de novo.
 - `NO_VERIFY`, `VERIFY_RESULT_UNREADABLE`, `VERIFY_INCONSISTENT` ou qualquer razão do verify (`G2_FAIL`, `QA_SKIPPED`, `CRITERIA_UNTESTED`…) → `AskUserQuestion` (parada incondicional, mesmo com auto on) com:
   - **Rodar /verify de novo (Recommended)**.
-  - **Encerrar sem verificação**: só com o motivo e os riscos escritos pelo usuário em Other. Rode `python3 ~/.claude/bin/wf_gate.py accept-unverified --workflow-dir "$WF_DIR" --repo "$PROJECT_PATH" --reason "<motivo>" --risk "<risco>" [--risk ...]`: abre um diálogo no Mac que só o usuário confirma. Cancelado ou expirado = recusa; não tente outra via. Confirmado → rode o `complete-check` de novo e siga.
+  - **Encerrar sem verificação**: só com o motivo e os riscos escritos pelo usuário em Other. Rode `python3 ~/.claude/smart-flow/bin/wf_gate.py accept-unverified --workflow-dir "$WF_DIR" --repo "$PROJECT_PATH" --reason "<motivo>" --risk "<risco>" [--risk ...]`: abre um diálogo no Mac que só o usuário confirma. Cancelado ou expirado = recusa; não tente outra via. Confirmado → rode o `complete-check` de novo e siga.
   - **Manter bloqueado**: encerre o turno; o ciclo fica como está, sem perder artefatos.
 
 Nunca escreva `exec.override` nem `exec.verify` à mão, e nunca trate uma resposta sua ou de subagente como autorização humana.
@@ -31,13 +31,13 @@ Nunca escreva `exec.override` nem `exec.verify` à mão, e nunca trate uma respo
 Relatório: início da etapa
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-start complete --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-start complete --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
 ```
 
 ### Reentrada do gate `pr`
 
 ```bash
-python3 ~/.claude/bin/wf-report.py show pr --workflow-dir "$WF_DIR" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py show pr --workflow-dir "$WF_DIR" || true
 ```
 
 `"status":"revising"` → **reentrada**: o ciclo voltou de `/implement` → `/verify` para aplicar os pontos `change` da rodada anterior. Pule os passos 3 (ADRs), 4 (Lessons) e 5 (Routing), que já rodaram na primeira passada, e no passo 8 o gate grava a rodada seguinte. Qualquer outra saída é a primeira passada: siga todos os passos.
@@ -65,7 +65,7 @@ Invoque `/adr propose` com essa lista. Sem candidatas, pule. Se `docs/adr` for s
 Registre os ADRs propostos e as lessons gravadas. Registre como decisão do orquestrador (best-effort): escreva o texto com **Write** em `$WF_DIR/.decision.md` e rode (acrescente `--mistake` se for um erro seu):
 
 ```bash
-python3 ~/.claude/bin/wf-report.py decision complete --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py decision complete --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true
 ```
 
 ## 4. Lessons
@@ -81,7 +81,7 @@ Se a lesson já é uma rule ou ADR existente, não duplique: sugira reforçar a 
 ## 5. Routing
 
 ```bash
-python3 ~/.claude/bin/routing-stats.py --project "$PROJECT_NAME" --write
+python3 ~/.claude/smart-flow/bin/routing-stats.py --project "$PROJECT_NAME" --write
 ```
 Mostre a tabela e as sugestões de tier0 que mudaram.
 
@@ -90,7 +90,7 @@ Mostre a tabela e as sugestões de tier0 que mudaram.
 Junte os critérios `UNTESTABLE` do último verify (`$WF_DIR/runs/*/result.json`) e os itens "QA manual" da spec. Escreva um array JSON de strings com **Write** em `$WF_DIR/.qa.json` (array vazio se não houver) e rode:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py qa --workflow-dir "$WF_DIR" --file "$WF_DIR/.qa.json" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py qa --workflow-dir "$WF_DIR" --file "$WF_DIR/.qa.json" || true
 ```
 
 ## 7. Teste com dados reais
@@ -98,10 +98,10 @@ python3 ~/.claude/bin/wf-report.py qa --workflow-dir "$WF_DIR" --file "$WF_DIR/.
 Com a evidência de runtime do G2 do último verify, escreva um resumo em markdown com **Write** em `$WF_DIR/.real-data.md` e rode:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py real-data --workflow-dir "$WF_DIR" --file "$WF_DIR/.real-data.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py real-data --workflow-dir "$WF_DIR" --file "$WF_DIR/.real-data.md" || true
 ```
 
-Sem evidência de runtime: `python3 ~/.claude/bin/wf-report.py real-data --workflow-dir "$WF_DIR" --not-run || true`.
+Sem evidência de runtime: `python3 ~/.claude/smart-flow/bin/wf-report.py real-data --workflow-dir "$WF_DIR" --not-run || true`.
 
 ## 8. Gate `pr`
 
@@ -116,7 +116,7 @@ O gate pergunta só os pontos do diff que o usuário pode querer mudar, não a a
 Gere a árvore e o diff do ciclo em shell (nenhum hash é digitado):
 
 ```bash
-bash ~/.claude/bin/wf-checkpoint.sh create "$PROJECT_PATH" > "$WF_DIR/pr.tree"
+bash ~/.claude/smart-flow/bin/wf-checkpoint.sh create "$PROJECT_PATH" > "$WF_DIR/pr.tree"
 BASE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["exec"]["base_checkpoint"])' "$WF_DIR/current.json")
 git -C "$PROJECT_PATH" diff --no-renames "$BASE" "$(cat "$WF_DIR/pr.tree")" > "$WF_DIR/pr.diff"
 ```
@@ -124,7 +124,7 @@ git -C "$PROJECT_PATH" diff --no-renames "$BASE" "$(cat "$WF_DIR/pr.tree")" > "$
 Mapa do que foi construído, calculado pelo script a partir do diff (só leitura; o mapa vem daqui, não do relatório):
 
 ```bash
-python3 ~/.claude/bin/wf-report.py built-map --workflow-dir "$WF_DIR" --tree "@$WF_DIR/pr.tree" --repo "$PROJECT_PATH"
+python3 ~/.claude/smart-flow/bin/wf-report.py built-map --workflow-dir "$WF_DIR" --tree "@$WF_DIR/pr.tree" --repo "$PROJECT_PATH"
 ```
 
 A saída é o JSON do mapa (`nodes[]` com `id`, `label`, `built`, `files` e, nas peças do plano, `paths`). `{}`, saída diferente de 0 ou `mapa construído indisponível` no stderr: não há pontos de mapa.
@@ -152,7 +152,7 @@ Spawne o agente `gate-critic` (Agent tool, `subagent_type: gate-critic`) com: ga
 Sem `|| true`: a recusa é o sinal para o reenvio. O `--tree` vai por referência ao arquivo; o `base` o script lê do `current.json`. O mapa construído é do script: o `brief` o calcula do diff com o `--repo` e o grava no bloco; o arquivo do crítico não o traz.
 
 ```bash
-python3 ~/.claude/bin/wf-report.py brief pr --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-pr.json" --candidates "$WF_DIR/.gate-pr.candidates.json" --tree "@$WF_DIR/pr.tree" --repo "$PROJECT_PATH"
+python3 ~/.claude/smart-flow/bin/wf-report.py brief pr --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-pr.json" --candidates "$WF_DIR/.gate-pr.candidates.json" --tree "@$WF_DIR/pr.tree" --repo "$PROJECT_PATH"
 ```
 
 `mapa construído indisponível` no stderr com saída 0 é só aviso: o bloco fica sem mapa e o gate segue.
@@ -164,13 +164,13 @@ python3 ~/.claude/bin/wf-report.py brief pr --workflow-dir "$WF_DIR" --file "$WF
 ### 8d. Gate
 
 ```bash
-python3 ~/.claude/bin/wf-report.py gate pr --workflow-dir "$WF_DIR"
+python3 ~/.claude/smart-flow/bin/wf-report.py gate pr --workflow-dir "$WF_DIR"
 ```
 
 Qualquer saída diferente de `skip` é `ask`. Nos dois casos leia o bloco pronto:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py show pr --workflow-dir "$WF_DIR"
+python3 ~/.claude/smart-flow/bin/wf-report.py show pr --workflow-dir "$WF_DIR"
 ```
 
 O diff completo fica em `$WF_DIR/pr.diff` para quem quiser ler; não o exija.
@@ -178,11 +178,11 @@ O diff completo fica em `$WF_DIR/pr.diff` para quem quiser ler; não o exija.
 - `skip`: imprima o `text_md` do `show` e a linha `Gate pr: passed, sem decisão em aberto`, e siga como em "Abrir o PR" abaixo. Se o `/pr-open` parar, siga sem PR e diga o motivo no resumo (`/pr-open` avulso abre depois); não espere o usuário.
 - **`ask` com perguntas** (`questions` do `show` não vazio): imprima o `text_md` e faça um `AskUserQuestion` com as `questions` do `show` como vieram (`header`, `question`, `options` com `label`/`description`, `multiSelect: false`); não reescreva, não reordene e não marque recomendação, o script já resolveu. Para cada resposta, ache o `id` da opção (`ok` ou `change`) pelo `label` escolhido e grave:
   ```bash
-  python3 ~/.claude/bin/wf-report.py answer pr --workflow-dir "$WF_DIR" --question <id da pergunta> --option ok
+  python3 ~/.claude/smart-flow/bin/wf-report.py answer pr --workflow-dir "$WF_DIR" --question <id da pergunta> --option ok
   ```
   Opção `change`: antes de gravar, pergunte ao usuário o que mudar naquele ponto (texto livre, citando a pergunta) e espere a resposta; ela vira o `O que fazer` da task. Escreva-a com **Write** em `$WF_DIR/.gate-answer.md` e grave opção e texto juntos (`reopen pr` recusa `change` sem texto):
   ```bash
-  python3 ~/.claude/bin/wf-report.py answer pr --workflow-dir "$WF_DIR" --question <id da pergunta> --option change --text-file "$WF_DIR/.gate-answer.md"
+  python3 ~/.claude/smart-flow/bin/wf-report.py answer pr --workflow-dir "$WF_DIR" --question <id da pergunta> --option change --text-file "$WF_DIR/.gate-answer.md"
   ```
   Texto livre (Other): escreva-o com **Write** em `$WF_DIR/.gate-answer.md` e troque `--option <id>` por `--text-file "$WF_DIR/.gate-answer.md"`. Depois rode o `show` de novo: `approved` → "Abrir o PR"; `revising` → o PR não abre: vá para "Ponto `change` no gate `pr`", depois do passo 10.
 - **`ask` sem perguntas** (`questions` vazio, ou `{"status":"absent"}`): imprima o `text_md` (ou "resumo indisponível" sem bloco) e faça a pergunta única `AskUserQuestion` ("Abrir o PR deste ciclo?"):
@@ -190,12 +190,12 @@ O diff completo fica em `$WF_DIR/pr.diff` para quem quiser ler; não o exija.
   - **Ajustar**: o usuário escreve o ajuste em Other; grave-o com **Write** em `$WF_DIR/.gate-answer.md`, rode `answer pr --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"` (leva a `revising`) e vá para "Ponto `change` no gate `pr`", depois do passo 10.
   - **Rejeitar**: `answer pr --workflow-dir "$WF_DIR" --reject` e siga sem PR; não grave `pr` no relatório.
   - Sem bloco ("resumo indisponível") não há o que gravar com `answer`: Aprovar e Rejeitar seguem igual sem ele, e Ajustar aplica o texto e repete o gate desde 8a.
-- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/bin/wf-report.py decision complete --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
+- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/smart-flow/bin/wf-report.py decision complete --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
 
 **Abrir o PR:** invoque `/pr-open --from-complete` (ele lê o card do `tracker` do `current.json`). A última linha do resultado é a URL do PR; grave-a:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py pr --workflow-dir "$WF_DIR" --url "<URL>" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py pr --workflow-dir "$WF_DIR" --url "<URL>" || true
 ```
 
 Se o `/pr-open` parar (ex.: mudanças não commitadas) depois de uma resposta do usuário, avise e repita este gate depois de o usuário resolver.
@@ -218,7 +218,7 @@ A escolha vira `decision --by user` como acima.
 Relatório: fim da etapa. Escreva com **Write** um resumo de 3 a 10 linhas em `$WF_DIR/.stage-summary.md` (nunca interpole texto em shell) e rode:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-end complete --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-end complete --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
 ```
 
 ## 10. Arquivar
@@ -226,7 +226,7 @@ python3 ~/.claude/bin/wf-report.py stage-end complete --workflow-dir "$WF_DIR" -
 O archive copia o `report.json`, por isso vem depois do `stage-end`. Ele reroda o `complete-check`; se o repo mudou desde o passo 1 (ex.: commit do `/pr-open` com autofix), ele recusa: rode `/verify` de novo.
 
 ```bash
-bash ~/.claude/bin/archive-cycle.sh completed "$PROJECT_NAME"
+bash ~/.claude/smart-flow/bin/archive-cycle.sh completed "$PROJECT_NAME"
 ```
 (O archive copia `runs/` para o histórico — o dashboard e o routing continuam lendo de lá.)
 
@@ -240,7 +240,7 @@ Só se chega aqui pelo passo 8 com o bloco `pr` em `revising`; os passos 9 e 10 
 
 1. Transforme cada resposta diferente de `ok` em task `P<rodada>.<n>` (determinístico e idempotente; grava `current.json` e `tasks.md`):
    ```bash
-   python3 ~/.claude/bin/wf-report.py reopen pr --workflow-dir "$WF_DIR"
+   python3 ~/.claude/smart-flow/bin/wf-report.py reopen pr --workflow-dir "$WF_DIR"
    ```
    Saída 2 porque o único ajuste é o texto livre do ramo sem perguntas (sem âncora para virar task): mostre o texto ao usuário e indique `/fix` com ele antes de `/verify` → `/complete`.
    Saída 2 com `resposta change sem texto do ajuste em <ids>`: pergunte ao usuário o que mudar em cada id citado, grave com `answer pr --question <id> --option change --text-file "$WF_DIR/.gate-answer.md"` como no passo 8d e rode o `reopen pr` de novo.

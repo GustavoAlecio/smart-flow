@@ -7,7 +7,7 @@ description: Etapa 3 do Fluxo Smart — cria tasks ordenadas e atomicas baseadas
 ## 1. Detectar projeto
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-source ~/.claude/bin/get-project.sh
+source ~/.claude/smart-flow/bin/get-project.sh
 PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
@@ -27,14 +27,14 @@ Se o `plan.md` tiver mais de 200 linhas, leia apenas: "Visao geral", "Arquivos i
 Atualize `status` para `"plan_approved"` no `current.json` (gate de aprovacao implicito — o usuario invocou `/tasks`).
 
 ```bash
-bash ~/.claude/bin/capture-metrics.sh start tasks "$PROJECT_NAME" "$PROJECT_PATH"
+bash ~/.claude/smart-flow/bin/capture-metrics.sh start tasks "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 Guarde o output como `STEP_START_TS`.
 
 Relatório: início da etapa
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-start tasks --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-start tasks --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
 ```
 
 ## 4. Criar tasks
@@ -101,7 +101,7 @@ Crie `~/.claude/workflow/$PROJECT_NAME/tasks.md` — **checklist com complexidad
 
 ## 6. Capturar metricas finais — EXECUTE AGORA (obrigatorio)
 ```bash
-bash ~/.claude/bin/capture-metrics.sh end tasks "$PROJECT_NAME" "$PROJECT_PATH"
+bash ~/.claude/smart-flow/bin/capture-metrics.sh end tasks "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 
 Atualize o objeto `tasks` no `current.json`:
@@ -127,7 +127,7 @@ Cada item deve ter todos os campos acima; `tier` comeca igual a `tier0` e e a es
 ### Validar o plano (obrigatorio, deterministico)
 
 ```bash
-python3 ~/.claude/bin/wf_gate.py tasks-check --workflow-dir "$WF_DIR" --repo "$PROJECT_PATH"
+python3 ~/.claude/smart-flow/bin/wf_gate.py tasks-check --workflow-dir "$WF_DIR" --repo "$PROJECT_PATH"
 ```
 
 Saida 1 lista erros por task (`RED_ONLY`, `TEST_NOT_PRODUCED`, `BAD_DEPENDENCY`, `DESCRIPTION_BLOCKS`, `MISSING_FIELD`). Corrija as tasks (no `current.json` e no `tasks.md`) e rode de novo ate sair 0. Nao siga para o gate com erro.
@@ -135,7 +135,7 @@ Saida 1 lista erros por task (`RED_ONLY`, `TEST_NOT_PRODUCED`, `BAD_DEPENDENCY`,
 Relatório: fim da etapa. Escreva com **Write** um resumo de 3 a 10 linhas em `$WF_DIR/.stage-summary.md` (nunca interpole texto em shell) e rode:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-end tasks --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-end tasks --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
 ```
 
 ## 7. Gate `tasks`
@@ -165,7 +165,7 @@ Spawne o agente `gate-critic` (Agent tool, `subagent_type: gate-critic`) com: ga
 Sem `|| true`: a recusa é o sinal para o reenvio.
 
 ```bash
-python3 ~/.claude/bin/wf-report.py brief tasks --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-tasks.json" --candidates "$WF_DIR/.gate-tasks.candidates.json"
+python3 ~/.claude/smart-flow/bin/wf-report.py brief tasks --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-tasks.json" --candidates "$WF_DIR/.gate-tasks.candidates.json"
 ```
 
 - Saída 0: siga ao gate.
@@ -175,19 +175,19 @@ python3 ~/.claude/bin/wf-report.py brief tasks --workflow-dir "$WF_DIR" --file "
 ### 7d. Gate
 
 ```bash
-python3 ~/.claude/bin/wf-report.py gate tasks --workflow-dir "$WF_DIR"
+python3 ~/.claude/smart-flow/bin/wf-report.py gate tasks --workflow-dir "$WF_DIR"
 ```
 
 Qualquer saída diferente de `skip` é `ask`. Nos dois casos leia o bloco pronto:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py show tasks --workflow-dir "$WF_DIR"
+python3 ~/.claude/smart-flow/bin/wf-report.py show tasks --workflow-dir "$WF_DIR"
 ```
 
 - `skip`: imprima o `text_md` do `show` e a linha `Gate tasks: passed, sem decisão em aberto` e execute `/implement`.
 - **`ask` com perguntas** (`questions` do `show` não vazio): imprima o `text_md` e faça um `AskUserQuestion` com as `questions` do `show` como vieram (`header`, `question`, `options` com `label`/`description`, `multiSelect: false`); não reescreva, não reordene e não marque recomendação, o script já resolveu. Para cada resposta, ache o `id` da opção pelo `label` escolhido e grave:
   ```bash
-  python3 ~/.claude/bin/wf-report.py answer tasks --workflow-dir "$WF_DIR" --question <id da pergunta> --option <id da opção>
+  python3 ~/.claude/smart-flow/bin/wf-report.py answer tasks --workflow-dir "$WF_DIR" --question <id da pergunta> --option <id da opção>
   ```
   Texto livre (Other): escreva-o com **Write** em `$WF_DIR/.gate-answer.md` e troque `--option <id>` por `--text-file "$WF_DIR/.gate-answer.md"`. Depois rode o `show` de novo: `approved` → execute `/implement`; `revising` → 7e.
 - **`ask` sem perguntas** (`questions` vazio, ou `{"status":"absent"}`): imprima o `text_md` (ou "resumo indisponível" sem bloco) e faça a pergunta única `AskUserQuestion` ("Tasks aprovadas para implementar?"):
@@ -195,7 +195,7 @@ python3 ~/.claude/bin/wf-report.py show tasks --workflow-dir "$WF_DIR"
   - **Ajustar**: o usuário escreve o ajuste em Other; grave-o com **Write** em `$WF_DIR/.gate-answer.md`, rode `answer tasks --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"` (leva a `revising`) e siga para 7e.
   - **Rejeitar**: `answer tasks --workflow-dir "$WF_DIR" --reject`, rode `stage-end tasks --status blocked` (mesmo `--summary-file`), mantenha o `status` do `current.json` e encerre o turno.
   - Sem bloco ("resumo indisponível") não há o que gravar com `answer`: Aprovar e Rejeitar seguem igual sem ele, e Ajustar aplica o texto nas tasks (`current.json` e `tasks.md`, rodando o `tasks-check` de novo) e repete o gate desde 7a.
-- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/bin/wf-report.py decision tasks --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
+- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/smart-flow/bin/wf-report.py decision tasks --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
 
 ### 7e. Revising
 

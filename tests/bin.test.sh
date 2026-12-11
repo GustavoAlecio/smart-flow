@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke tests for the deterministic helpers. Uses the repo's bin/, not ~/.claude/bin.
+# Smoke tests for the deterministic helpers. Uses the repo's bin/, not ~/.claude/smart-flow/bin.
 set -euo pipefail
 BIN="$(cd "$(dirname "$0")/../bin" && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -40,7 +40,7 @@ echo "- wf-event: persist folds tiers into current.json"
 W=$(tmp)
 echo '{"tasks":{"items":[{"id":"T1","tier":"haiku","status":"pending"}]}}' > "$W/current.json"
 echo '{"status":"done","checkpoint":"abc","tasks":[{"id":"T1","status":"done","tier":"sonnet","attempts":3}],"trace":[{"role":"dev"}]}' > "$W/r.json"
-HOME_BIN_SHIM=$(tmp); mkdir -p "$HOME_BIN_SHIM/.claude"; ln -s "$BIN" "$HOME_BIN_SHIM/.claude/bin"; ln -s "$(cd "$BIN/../stacks" && pwd)" "$HOME_BIN_SHIM/.claude/stacks"
+HOME_BIN_SHIM=$(tmp); mkdir -p "$HOME_BIN_SHIM/.claude"; ln -s "$(cd "$BIN/.." && pwd)" "$HOME_BIN_SHIM/.claude/smart-flow"
 HOME="$HOME_BIN_SHIM" python3 "$BIN/wf-event.py" persist --run-dir "$W/runs/x" --workflow-dir "$W" --result-file "$W/r.json" >/dev/null
 python3 -c "import json,sys;d=json.load(open('$W/current.json'));i=d['tasks']['items'][0];sys.exit(0 if (i['tier'],i['status'],d['exec']['checkpoint'])==('sonnet','done','abc') else 1)" || fail "persist"
 
@@ -79,10 +79,10 @@ mkdir -p "$H/workflow/new-name"
 [ "$(cd "$T/local_name" && CLAUDE_HOME="$H" bash -c "source '$BIN/get-project.sh'")" = "" ] || fail "sourcing prints"
 ! grep -q CURRENT_PROJECT "$BIN/get-project.sh" || fail "CURRENT_PROJECT still read"
 
-echo "- get-project: the 14 flow skills use it instead of basename"
+echo "- get-project: the flow skills use it instead of basename"
 SKILLS="$(cd "$BIN/../skills" && pwd)"
-FLOW="specify plan tasks implement verify complete status fix challenge-spec review approve-review post-review refine ado-refine"
-MISSING=$(cd "$SKILLS" && for s in $FLOW; do echo "$s/SKILL.md"; done | xargs grep -L 'source ~/.claude/bin/get-project.sh' || true)
+FLOW="specify plan tasks implement verify complete status fix challenge-spec"
+MISSING=$(cd "$SKILLS" && for s in $FLOW; do echo "$s/SKILL.md"; done | xargs grep -L 'source ~/.claude/smart-flow/bin/get-project.sh' || true)
 [ -z "$MISSING" ] || fail "skills without get-project: $MISSING"
 [ -z "$(grep -rn 'basename "\$PROJECT_PATH"\|basename \$(git rev-parse' "$SKILLS" || true)" ] || fail "skills still derive the name by basename"
 
@@ -177,7 +177,7 @@ echo "- current_json: update_json writes any path atomically under its own lock"
 T=$(tmp)
 HOME="$HOME_BIN_SHIM" python3 - "$T" <<'PY2'
 import sys; from pathlib import Path
-sys.path.insert(0, str(Path.home() / ".claude" / "bin"))
+sys.path.insert(0, str(Path.home() / ".claude" / "smart-flow" / "bin"))
 from current_json import update_json
 d = Path(sys.argv[1])
 update_json(d / "x.json", d / ".x.json.lock", lambda x: {**x, "n": x.get("n", 0) + 1}, default={"n": 10})
@@ -1260,8 +1260,37 @@ printf '{"feature":"Feat Z","start_date":"2026-03-03T00:00:00Z"}' > "$D/current.
 wfr stage-start plan --workflow-dir "$D"
 [ -f "$D/report.2026-03-03T00:00:00Z.json" ] || fail "different feature must archive"
 
+echo "- wf-report: seed writes the spine and opens kickoff; active compares card or manual description"
+S=$(tmp)/w; D=$(tmp)
+echo '{"feature":"Old","start_date":"x","end_date":"y","phases":[1],"manual_description":"m","status":"implementing","tracker":{"kind":"ado","id":"7"},"exec":{"k":1}}' > "$(mkdir -p "$S" && echo "$S")/current.json"
+[ "$(python3 "$BIN/wf-report.py" active --workflow-dir "$S" --tracker '{"kind":"ado","id":"7"}')" = "SAME_FLOW implementing" ] || fail "active same card"
+[ "$(python3 "$BIN/wf-report.py" active --workflow-dir "$S" --tracker '{"kind":"jira","id":"LC-1"}')" = "OTHER_FLOW ado 7 implementing" ] || fail "active other card"
+env -u CLAUDE_FLOW_SESSION_ID HOME="$HOME_BIN_SHIM" python3 "$BIN/wf-report.py" seed --workflow-dir "$S" --tracker '{"kind":"linear","id":"LC-1","url":null}' --card-url https://x/LC-1 --session s1
+python3 - "$S" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1] + "/current.json"))
+assert d == {"status": "triaged", "tracker": {"kind": "linear", "id": "LC-1", "url": "https://x/LC-1"}, "exec": {"k": 1}, "work_item_type": "feature"}, d
+st = json.load(open(sys.argv[1] + "/report.json"))["stages"]
+assert [(s["stage"], s["status"], s.get("session_id")) for s in st] == [("kickoff", "running", "s1")], st
+PY
+printf 'Build $(touch %s/pwned) X\n' "$D" > "$D/desc.md"
+[ "$(python3 "$BIN/wf-report.py" active --workflow-dir "$S" --manual-file "$D/desc.md")" = "OTHER_FLOW linear LC-1 triaged" ] || fail "active manual vs card"
+env -u CLAUDE_FLOW_SESSION_ID HOME="$HOME_BIN_SHIM" python3 "$BIN/wf-report.py" seed --workflow-dir "$S" --manual-file "$D/desc.md"
+[ ! -e "$D/pwned" ] || fail "seed ran the description"
+python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['tracker']=={'kind':'manual'} and d['manual_description']==open(sys.argv[2]).read(), d" "$S/current.json" "$D/desc.md" || fail "manual seed"
+[ "$(python3 "$BIN/wf-report.py" active --workflow-dir "$S" --manual-file "$D/desc.md")" = "SAME_FLOW triaged" ] || fail "active same manual"
+cp "$S/current.json" "$D/before"
+for bad in '{"kind":"ado"}' 'x' '[1]'; do
+  got=0; python3 "$BIN/wf-report.py" seed --workflow-dir "$S" --tracker "$bad" 2>/dev/null || got=$?
+  [ "$got" = 2 ] || fail "seed $bad: expected exit 2, got $got"
+done
+cmp -s "$S/current.json" "$D/before" || fail "a refused seed wrote current.json"
+N=$(tmp)/fresh; python3 "$BIN/wf-report.py" seed --workflow-dir "$N" --manual-file "$D/desc.md" >/dev/null
+[ -f "$N/current.json" ] && [ -f "$N/report.json" ] || fail "seed into a missing workflow dir"
+[ "$(python3 "$BIN/wf-report.py" active --workflow-dir "$(tmp)" --tracker '{"kind":"ado","id":"1"}')" = "NO_ACTIVE_FLOW" ] || fail "active without current.json"
+
 echo "- wf-report: gate follows the stop table"
-GATE_HOME=$(tmp); mkdir -p "$GATE_HOME/.claude/workflow"; ln -s "$BIN" "$GATE_HOME/.claude/bin"
+GATE_HOME=$(tmp); mkdir -p "$GATE_HOME/.claude/workflow"; ln -s "$(cd "$BIN/.." && pwd)" "$GATE_HOME/.claude/smart-flow"
 GW=$(tmp); GT=$(tmp)
 printf '{"feature":"Feat Gt","start_date":"2026-08-01T00:00:00Z"}' > "$GW/current.json"
 python3 - "$GT" <<'PY'
@@ -1520,7 +1549,7 @@ HOME="$AH" bash "$BIN/archive-cycle.sh" abandoned demo >/dev/null
 [ ! -e "$AW" ] || fail "archive-cycle: empty workflow dir must go away"
 
 echo "- gate_g0: pkgs, golangci parser and stack_env"
-G0=$(tmp); mkdir -p "$G0/.claude/stacks"; printf '# c\nA=1\nB=2\n' > "$G0/.claude/stacks/t.env"
+G0=$(tmp); mkdir -p "$G0/.claude/smart-flow/stacks"; printf '# c\nA=1\nB=2\n' > "$G0/.claude/smart-flow/stacks/t.env"
 HOME="$G0" B=9 PYTHONDONTWRITEBYTECODE=1 python3 - "$BIN" <<'PY' || fail "gate_g0 helpers"
 import importlib.util, sys
 from pathlib import Path
@@ -1544,13 +1573,13 @@ echo "- stacks: .env files are ignored and never tracked"
 REPO_ROOT="$(cd "$BIN/.." && pwd)"
 [ -z "$(git -C "$REPO_ROOT" ls-files stacks/ | grep '\.env$' || true)" ] || fail "stacks/*.env tracked"
 git -C "$REPO_ROOT" check-ignore -q stacks/go.env || fail "stacks/*.env not gitignored"
-python3 -c "import json,sys; g=json.load(open(sys.argv[1])); r=g['g2_runtime']; assert 'rivet' not in r.lower() and 'APNs' not in r and 'internal/' not in r" "$REPO_ROOT/stacks/go.json" || fail "go.json g2_runtime not generic"
+python3 -c "import json,sys; g=json.load(open(sys.argv[1])); r=g['g2_runtime']; assert 'APNs' not in r and 'internal/' not in r" "$REPO_ROOT/stacks/go.json" || fail "go.json g2_runtime not generic"
 
 echo "- to-slug: accents are transliterated"
 [ "$(bash "$BIN/to-slug.sh" "Mínimo Ação — Phase 3g.3")" = "minimo-acao-phase-3g-3" ] || fail "to-slug"
 
 echo "- skills: pipeline skills report through wf-report.py"
-for s in kickoff specify challenge-spec plan tasks implement verify complete; do
+for s in specify challenge-spec plan tasks implement verify complete; do
   f="$SKILLS/$s/SKILL.md"
   st=$s; [ "$s" = challenge-spec ] && st=challenge
   grep -q "wf-report.py stage-start $st " "$f" || fail "$s: no stage-start"
@@ -1561,7 +1590,7 @@ for s in implement verify; do
   grep -q "wf-report.py import-run $s " "$SKILLS/$s/SKILL.md" || fail "$s: no import-run"
 done
 grep -q "wf-report.py findings challenge " "$SKILLS/challenge-spec/SKILL.md" || fail "challenge-spec: no findings"
-for s in kickoff specify; do
+for s in specify; do
   grep -q 'Resetar.*OK do usu.*wf-report.py reset' "$SKILLS/$s/SKILL.md" || fail "$s: reset must follow the Resetar OK"
   [ "$(grep -c 'wf-report.py reset' "$SKILLS/$s/SKILL.md")" = "1" ] || fail "$s: reset outside the Resetar branch"
 done
@@ -1575,10 +1604,11 @@ for pat in 'wf-report.py qa ' 'wf-report.py gate pr' '/pr-open --from-complete' 
 done
 grep -q 'AskUserQuestion' "$C" || fail "complete: gate pr without AskUserQuestion"
 grep -q 'arquivo novo' "$C" || fail "complete: âncora dos pontos M- sem a numeração do arquivo novo"
-! grep -q 'wf-report.py' "$SKILLS/pr-open/SKILL.md" || fail "pr-open must not write the report"
-grep -q -- '--from-complete' "$SKILLS/pr-open/SKILL.md" || fail "pr-open: no --from-complete contract"
-PRIV='Grupo''RVT\|gone''-private\|rivet''-mobile\|Rivet App Dev\|/development/rivet\|/development/abm'
-[ -z "$(grep -rn "$PRIV" "$SKILLS" || true)" ] || fail "private names in skills"
+# The private names live outside the repo (one fixed string per line); listing them here would publish them.
+PRIV_FILE="${PRIVATE_NAMES:-$HOME/.claude/private-names.txt}"
+if [ -f "$PRIV_FILE" ]; then
+  [ -z "$(grep -rniF -f "$PRIV_FILE" "$SKILLS" "$REPO_ROOT/stacks"/*.json "$REPO_ROOT/workflows" "$REPO_ROOT/agents" || true)" ] || fail "private names in skills, stacks, workflows or agents"
+fi
 
 echo "- skills: gates ask the brief's decisions, no 'Seguir para', stage-start carries --session"
 for pair in challenge-spec:spec plan:plan tasks:tasks complete:pr; do
@@ -1611,7 +1641,7 @@ grep -q 'wf-report.py reopen pr ' "$C" || fail "complete: change branch without 
 [ "$(ln_of 'wf-report.py show pr ' "$C")" -lt "$(ln_of 'routing-stats.py' "$C")" ] || fail "complete: re-entry check must come before ADR, lessons and routing"
 grep -q 'pr\.diff' "$C" && grep -q 'pr\.tree' "$C" || fail "complete: pr.diff and pr.tree from shell"
 [ -z "$(grep -ln 'Seguir para' "$SKILLS"/{specify,challenge-spec,plan,tasks}/SKILL.md || true)" ] || fail "'Seguir para' still in skills"
-for s in kickoff specify challenge-spec plan tasks implement verify; do
+for s in specify challenge-spec plan tasks implement verify; do
   grep 'wf-report.py stage-start ' "$SKILLS/$s/SKILL.md" | grep -qv -- '--session "\$CLAUDE_FLOW_SESSION_ID"' && fail "$s: stage-start without --session"
 done
 grep -q 'gates.json' "$SKILLS/auto/SKILL.md" || fail "auto: does not explain gates"
@@ -1640,59 +1670,12 @@ section_has "$C" '### 8a.' '### 8b.' 'built-map' || fail "complete: built-map ou
 [ "$(ln_of '"id": "C1"' "$C")" -lt "$(ln_of '`M-1`' "$C")" ] || fail "complete: map points must follow decision points"
 [ -z "$(grep -F '.gate-pr.json' "$C" | grep -E '`map`|"map"' || true)" ] || fail "complete: map must not go into .gate-pr.json"
 
-echo "- app/install.sh: running sessions stop the install, --force skips the check, unreachable engine only warns"
-INSTALL="$(cd "$(dirname "$0")/../app" && pwd)/install.sh"
-ROOT=$(tmp); SRV=$(tmp); mkdir -p "$ROOT/.dashboard/engine-sessions" "$SRV/api"
-printf '%s' '[{"id":"s-run","status":"running","project":"demo","command":"/plan"},{"id":"s-perm","status":"waiting_permission","project":"demo","command":"/fix"},{"id":"s-idle","status":"idle","project":"demo","command":"/status"}]' > "$SRV/api/sessions"
-python3 -m http.server 0 --bind 127.0.0.1 --directory "$SRV" >/dev/null 2>&1 &
-FAKE_ENGINE=$!
-trap 'kill "$FAKE_ENGINE" 2>/dev/null || true' EXIT
-echo "$FAKE_ENGINE" > "$ROOT/.dashboard/engine-sessions/engine.pid"
-for _ in $(seq 1 50); do
-  lsof -nP -a -p "$FAKE_ENGINE" -iTCP -sTCP:LISTEN >/dev/null 2>&1 && break
-  sleep 0.1
-done
-# Belt and braces: if the source guard ever regresses, main() must die on the stub before touching /Applications.
-STUBS=$(tmp); for b in flutter osascript open; do printf '#!/bin/sh\necho "stub $0 called" >&2\nexit 97\n' > "$STUBS/$b"; chmod +x "$STUBS/$b"; done
-guard() { PATH="$STUBS:$PATH" WORKFLOW_ROOT="$1" bash -c 'source "$1"; shift; guard_sessions "$@"' guard "$INSTALL" "${@:2}"; }
-PATH="$STUBS:$PATH" bash -c 'source "$1" --force; echo sourced-ok' guard "$INSTALL" 2>"$ROOT/src" | grep -q sourced-ok || fail "install.sh: sourcing ran main"
-! grep -q "stub" "$ROOT/src" || fail "install.sh: sourcing reached a build/quit command" 
-got=0; guard "$ROOT" 2>"$ROOT/err" || got=$?
-[ "$got" = 1 ] || fail "install guard: expected exit 1 with running sessions, got $got"
-grep -q "s-run	running	demo	/plan" "$ROOT/err" || fail "install guard: running session not listed"
-grep -q "s-perm	waiting_permission" "$ROOT/err" || fail "install guard: waiting_permission session not listed"
-! grep -q "s-idle" "$ROOT/err" || fail "install guard: idle session listed"
-guard "$ROOT" --force 2>/dev/null || fail "install guard: --force must pass"
-printf '%s' '[{"id":"s-idle","status":"idle"}]' > "$SRV/api/sessions"
-guard "$ROOT" 2>/dev/null || fail "install guard: idle-only engine must pass"
-kill "$FAKE_ENGINE"; wait "$FAKE_ENGINE" 2>/dev/null || true
-guard "$ROOT" 2>"$ROOT/err" || fail "install guard: unreachable engine must pass"
-grep -q "engine inacessível" "$ROOT/err" || fail "install guard: no warning for an unreachable engine"
-guard "$(tmp)" 2>/dev/null || fail "install guard: missing engine.pid must pass"
-
-echo "- release-base.sh: maior versão, preferência por release/X.Y.Z e fallback /main"
-RB="$BIN/release-base.sh"
-out=$(printf '%s\n' release/3.12.0/main release/3.12.0/notified_feature release/3.12.0/merge-3.13 release/stable-merge-main release/draft release-1.0.0 release/3.11.0 | "$RB")
-[ "$out" = "$(printf 'release/3.12.0/main\n3.12.0')" ] || fail "release-base: fixture da spec ($out)"
-out=$(printf '%s\n' release/0.0.3 release/0.0.4 | "$RB")
-[ "$out" = "$(printf 'release/0.0.4\n0.0.4')" ] || fail "release-base: 0.0.4 vs 0.0.3 ($out)"
-out=$(printf '%s\n' release/1.0.0 release/1.0.0/main | "$RB")
-[ "$(sed -n 1p <<<"$out")" = "release/1.0.0" ] || fail "release-base: release/X.Y.Z deve vencer /main"
-got=0; out=$(printf '%s\n' release/2.0.0/a release/2.0.0/b release/1.0.0 | "$RB") || got=$?
-[ "$got" = 3 ] || fail "release-base: esperava exit 3, veio $got"
-[ "$out" = "$(printf 'release/2.0.0/a\nrelease/2.0.0/b')" ] || fail "release-base: candidatas ($out)"
-got=0; out=$(printf '%s\n' main release/draft release/stable-x release-1.0.0 | "$RB") || got=$?
-[ "$got" = 1 ] && [ -z "$out" ] || fail "release-base: nada casa deveria sair 1 sem saída"
-
-echo "- skills: greps de kickoff, adr, pr-open e dev-implementer"
+echo "- skills: greps de adr, complete e dev-implementer"
 SK="$(cd "$(dirname "$0")/.." && pwd)"
-grep -q "release-base.sh" "$SK/skills/kickoff/SKILL.md" || fail "kickoff: não chama release-base.sh"
-[ "$(grep -c "for k in ('feature', 'start_date', 'end_date', 'phases'" "$SK/skills/kickoff/SKILL.md")" = 2 ] || fail "kickoff: os 2 seeds (card e manual) devem remover identidade"
-! grep -qE "ado_id|linear_key" "$SK/skills/kickoff/SKILL.md" "$SK/skills/pr-open/SKILL.md" "$SK/skills/pr-status/SKILL.md" "$SK/skills/complete/SKILL.md" || fail "skills ainda citam ado_id/linear_key"
+! grep -qE "ado_id|linear_key" "$SK/skills/complete/SKILL.md" || fail "complete still cites ado_id/linear_key"
 grep -q "rev-parse --show-superproject-working-tree" "$SK/skills/adr/SKILL.md" || fail "adr: sem detecção de submódulo"
 grep -q "adr-candidates.md" "$SK/skills/adr/SKILL.md" || fail "adr: sem adr-candidates.md"
 grep -q "adr-candidates.md" "$SK/skills/complete/SKILL.md" || fail "complete: sem adr-candidates.md"
-grep -q "ADRs propostas" "$SK/skills/pr-open/SKILL.md" || fail "pr-open: sem seção ADRs propostas"
 grep -q "pt-BR" "$SK/agents/dev-implementer.md" || fail "dev-implementer: sem pt-BR"
 grep -q "repo inteiro" "$SK/agents/dev-implementer.md" || fail "dev-implementer: sem proibição de formatador no repo inteiro"
 
@@ -1711,73 +1694,8 @@ grep -q '"status": "abandoned"' "$C"/.claude/projects/demo/history/*/metrics.jso
 CLAUDE_HOME="$C/.claude" python3 "$BIN/wf-cycle.py" pause demo 2>/dev/null && fail "pause without a cycle must fail"
 CLAUDE_HOME="$C/.claude" python3 "$BIN/wf-cycle.py" pause ../x 2>/dev/null && fail "unsafe project name accepted"
 
-echo "- to-app: asks the connected app to open this session at the CLI's cwd; without a session it refuses"
-C=$(tmp); mkdir -p "$C/.claude/sessions" "$C/.claude/workflow/.dashboard/engine-sessions" "$C/stub"
-SID=11111111-1111-4111-8111-111111111111
-echo "{\"pid\":4242,\"sessionId\":\"$SID\",\"cwd\":\"/repos/demo/pkg\"}" > "$C/.claude/sessions/4242.json"
-printf '#!/bin/sh\necho "$@" >> "%s/opened"\n' "$C" > "$C/stub/open"; chmod +x "$C/stub/open"
-printf '#!/bin/sh\nexit 1\n' > "$C/stub/pgrep"; chmod +x "$C/stub/pgrep"  # no instance open: falls back to open -b
-python3 - "$C" <<'PY' &
-import http.server, json, sys
-root = sys.argv[1]
-class H(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def reply(self, body):
-        self.send_response(200); self.send_header("content-type", "application/json"); self.end_headers()
-        self.wfile.write(json.dumps(body).encode())
-    def do_GET(self): self.reply({"clients": 1})
-    def do_POST(self):
-        open(f"{root}/posted", "w").write(self.path + " " + self.rfile.read(int(self.headers["content-length"])).decode())
-        self.reply({"clients": 1})
-s = http.server.HTTPServer(("127.0.0.1", 0), H)
-open(f"{root}/.claude/workflow/.dashboard/engine-sessions/engine.json", "w").write(json.dumps({"pid": 1, "port": s.server_port}))
-s.serve_forever()
-PY
-SRV=$!
-for _ in $(seq 50); do [ -s "$C/.claude/workflow/.dashboard/engine-sessions/engine.json" ] && break; sleep 0.1; done
-OUT=$(PATH="$C/stub:$PATH" CLAUDE_HOME="$C/.claude" CLAUDE_CODE_SESSION_ID=$SID CLAUDE_PID=4242 python3 "$BIN/to-app.py")
-kill $SRV; wait $SRV 2>/dev/null || true
-[ "$(cat "$C/posted")" = "/api/ui/open-terminal {\"sdkSessionId\": \"$SID\", \"cwd\": \"/repos/demo/pkg\"}" ] || fail "to-app body: $(cat "$C/posted")"
-grep -q -- "-b dev.claudesetup.claudeFlow" "$C/opened" || fail "to-app did not bring the app forward"
-case "$OUT" in "sessao 11111111 enviada"*) ;; *) fail "to-app output: $OUT" ;; esac
-env -u CLAUDE_CODE_SESSION_ID CLAUDE_HOME="$C/.claude" python3 "$BIN/to-app.py" 2>/dev/null && fail "to-app without a session must fail"
-
-echo "- tracker: org by root or explicit project, card ref per kind, ado env"
-C=$(tmp); mkdir -p "$C/.claude/workflow" "$C/rivet/app" "$C/lumen/app" "$C/loose" "$C/other"
-cat > "$C/.claude/workflow/.dashboard.json" <<JSON
-{"orgs": [
-  {"name": "RVT", "roots": ["$C/rivet"], "tracker": {"kind": "ado", "org": "Rivet Corp", "project": "Rivet App", "base": "release"}},
-  {"name": "Lumen", "roots": ["$C/lumen"], "tracker": {"kind": "jira", "site": "x.atlassian.net", "project": "LC", "email": "e"}},
-  {"name": "Bare", "roots": ["$C/other"]}
- ],
- "projects": [{"name": "loose", "path": "$C/loose", "org": "Lumen"}]}
-JSON
-trk() { CLAUDE_HOME="$C/.claude" python3 "$BIN/tracker.py" "$@"; }
-[ "$(trk resolve "$C/rivet/app" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["org"],d["tracker"]["kind"])')" = "RVT ado" ] || fail "resolve by root"
-[ "$(trk resolve "$C/loose" | python3 -c 'import json,sys;print(json.load(sys.stdin)["org"])')" = "Lumen" ] || fail "resolve by explicit project"
-[ "$(trk resolve "$C/other")" = '{"org": "Bare", "tracker": null}' ] || fail "org without tracker"
-[ "$(trk resolve /nowhere)" = '{"org": null, "tracker": null}' ] || fail "outside every org"
-[ "$(trk ref '#4821' "$C/rivet/app")" = '{"kind": "ado", "id": "4821", "url": "https://dev.azure.com/Rivet%20Corp/Rivet%20App/_workitems/edit/4821"}' ] || fail "ado ref"
-trk ref LC-1 "$C/rivet/app" >/dev/null 2>&1 && fail "a key is not an ADO card"
-[ "$(trk ref 77 "$C/lumen/app")" = '{"kind": "jira", "id": "LC-77", "url": "https://x.atlassian.net/browse/LC-77"}' ] || fail "jira number gets the project key"
-[ "$(trk ref lc-9 "$C/lumen/app" | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')" = "LC-9" ] || fail "jira key uppercased"
-rc=0; trk ref 1 "$C/other" >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || fail "no tracker exits 2"
-[ "$(trk env "$C/rivet/app")" = "$(printf "export ADO_ORG='Rivet Corp'\nexport ADO_PROJECT='Rivet App'")" ] || fail "ado env"
-[ -z "$(trk env "$C/lumen/app")" ] || fail "jira has no env"
-
-echo "- pr-registry: register stores the card as tracker, or null without one"
-H=$(tmp); git -C "$H" init -q demo; mkdir -p "$H/.claude"; ln -s "$BIN" "$H/.claude/bin"
-(cd "$H/demo" && HOME="$H" CLAUDE_HOME="$H/.claude" bash "$BIN/pr-registry.sh" register 7 feat/x main "T" https://github.com/o/demo/pull/7 jira LC-1 https://x/browse/LC-1 >/dev/null)
-(cd "$H/demo" && HOME="$H" CLAUDE_HOME="$H/.claude" bash "$BIN/pr-registry.sh" register 8 feat/y main "U" https://github.com/o/demo/pull/8 >/dev/null)
-python3 -c "
-import json,sys
-prs={p['pr_number']:p for p in json.load(open(sys.argv[1]))['prs']}
-assert prs[7]['tracker']=={'kind':'jira','id':'LC-1','url':'https://x/browse/LC-1'}, prs[7]
-assert prs[8]['tracker'] is None and 'ado_id' not in prs[8], prs[8]
-" "$H/.claude/workflow/demo/prs.json" || fail "registry tracker"
-
 echo "- verify/complete: verified binds to the tree, stale/forged/unverified cannot complete, only a human exception can"
-GH=$(tmp); mkdir -p "$GH/.claude"; ln -s "$BIN" "$GH/.claude/bin"
+GH=$(tmp); mkdir -p "$GH/.claude"; ln -s "$(cd "$BIN/.." && pwd)" "$GH/.claude/smart-flow"
 GR=$(tmp); git -C "$GR" init -q; echo a > "$GR/a.dart"; git -C "$GR" add .; git -C "$GR" -c user.email=t@t -c user.name=t commit -qm init
 GW="$GH/.claude/workflow/gp"; mkdir -p "$GW/runs/v1"
 printf '{"feature":"Login","start_date":"2026-11-01","exec":{}}' > "$GW/current.json"
@@ -1927,7 +1845,7 @@ PY
 
 echo "- docs: the architecture map is documented next to brief plan and brief pr, and the ADR is indexed"
 DOCS_ROOT="$(cd "$BIN/.." && pwd)"
-for f in docs/smart-flow.md README.md; do
+for f in docs/smart-flow.md; do
   grep -Eq 'brief plan.*map|map.*brief plan' "$DOCS_ROOT/$f" || fail "$f: map next to brief plan"
   grep -Eq 'brief pr.*map|map.*brief pr' "$DOCS_ROOT/$f" || fail "$f: map next to brief pr"
 done
@@ -1939,25 +1857,6 @@ grep -E '^affects:' "$ADR30" | grep -q 'bin/wf-report.py' || fail "ADR 0030 affe
 ADRT=$(tmp); cp -R "$DOCS_ROOT/docs/adr" "$ADRT/adr"; mkdir -p "$ADRT/docs"; mv "$ADRT/adr" "$ADRT/docs/adr"
 python3 "$BIN/adr-index.py" reindex "$ADRT" >/dev/null || fail "reindex on a copy"
 cmp -s "$ADRT/docs/adr/INDEX.md" "$DOCS_ROOT/docs/adr/INDEX.md" || fail "docs/adr/INDEX.md is not what reindex writes"
-
-echo "- gen.sh: a project with repo whose gate pr has no map fails (sandbox, never the committed fixtures)"
-T=$(tmp); G="$T/app/test/fixtures"; mkdir -p "$G/src"
-cp "$DOCS_ROOT/app/test/fixtures/gen.sh" "$G/gen.sh"
-ln -s "$DOCS_ROOT/bin" "$T/bin"; ln -s "$DOCS_ROOT/stacks" "$T/stacks"
-cat > "$G/src/semmapa.json" <<'JSON'
-{"current": {"feature": "Sem mapa", "start_date": "2026-03-12T08:00:00Z", "exec": {}},
- "runs": [],
- "repo": {"base": {"lib/a.dart": "a\n"}, "tree": {"lib/a.dart": "b\n"}},
- "files": {"pr.diff": ""},
- "report": [
-  {"cmd": "stage-start", "stage": "plan"},
-  {"cmd": "brief", "name": "plan", "file": {"summary": "Plano sem mapa.", "artifact": "plan.md"}},
-  {"cmd": "stage-start", "stage": "complete"},
-  {"cmd": "brief", "name": "pr", "file": {"summary": "PR sem mapa.", "artifact": "pr.diff"}}
- ]}
-JSON
-bash "$G/gen.sh" >/dev/null 2>"$T/err" && fail "gen.sh with repo and no map must fail"
-grep -q "semmapa.json tem repo e o gate pr ficou sem map" "$T/err" || fail "gen.sh guard message: $(cat "$T/err")"
 
 echo "- eval-case: capture pins base/final, resets ladder state and picks the accepted tests as oracle"
 T=$(tmp); H=$(tmp); git -C "$T" init -q

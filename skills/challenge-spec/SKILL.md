@@ -7,7 +7,7 @@ description: Etapa 1b do Fluxo Smart — ataca a spec aprovada antes do /plan (c
 ## 1. Detectar projeto
 ```bash
 PROJECT_PATH=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
-source ~/.claude/bin/get-project.sh
+source ~/.claude/smart-flow/bin/get-project.sh
 PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
@@ -19,7 +19,7 @@ Leia `$WF_DIR/spec.md`. Se não existir, peça `/specify` primeiro.
 Relatório: início da etapa
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-start challenge --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-start challenge --workflow-dir "$WF_DIR" ${CLAUDE_FLOW_SESSION_ID:+--session "$CLAUDE_FLOW_SESSION_ID"} || true
 ```
 
 ## 3. Desafiar
@@ -36,13 +36,13 @@ Mostre o relatório do agente sem reescrever.
 Registre os achados (nunca interpole texto em shell): escreva com **Write** em `$WF_DIR/.findings.json` um objeto `{"accepted": [...], "rejected": [...]}` com `{"id": "B1", "text_md": "..."}` por item (listas vazias se o veredito foi OK) e rode:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py findings challenge --workflow-dir "$WF_DIR" --source spec-challenger --file "$WF_DIR/.findings.json" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py findings challenge --workflow-dir "$WF_DIR" --source spec-challenger --file "$WF_DIR/.findings.json" || true
 ```
 
 Relatório: fim da etapa. Escreva com **Write** um resumo de 3 a 10 linhas em `$WF_DIR/.stage-summary.md` (nunca interpole texto em shell) e rode:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py stage-end challenge --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
+python3 ~/.claude/smart-flow/bin/wf-report.py stage-end challenge --workflow-dir "$WF_DIR" --summary-file "$WF_DIR/.stage-summary.md" || true
 ```
 
 ## 5. Parada incondicional e gate `spec`
@@ -77,7 +77,7 @@ Spawne o agente `gate-critic` (Agent tool, `subagent_type: gate-critic`) com: ga
 Sem `|| true`: a recusa é o sinal para o reenvio.
 
 ```bash
-python3 ~/.claude/bin/wf-report.py brief spec --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-spec.json" --candidates "$WF_DIR/.gate-spec.candidates.json"
+python3 ~/.claude/smart-flow/bin/wf-report.py brief spec --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-spec.json" --candidates "$WF_DIR/.gate-spec.candidates.json"
 ```
 
 - Saída 0: siga ao gate.
@@ -87,19 +87,19 @@ python3 ~/.claude/bin/wf-report.py brief spec --workflow-dir "$WF_DIR" --file "$
 ### 5d. Gate
 
 ```bash
-python3 ~/.claude/bin/wf-report.py gate spec --workflow-dir "$WF_DIR"
+python3 ~/.claude/smart-flow/bin/wf-report.py gate spec --workflow-dir "$WF_DIR"
 ```
 
 Qualquer saída diferente de `skip` é `ask`. Nos dois casos leia o bloco pronto:
 
 ```bash
-python3 ~/.claude/bin/wf-report.py show spec --workflow-dir "$WF_DIR"
+python3 ~/.claude/smart-flow/bin/wf-report.py show spec --workflow-dir "$WF_DIR"
 ```
 
 - `skip`: imprima o `text_md` do `show` e a linha `Gate spec: passed, sem decisão em aberto`; atualize `status` para `"spec_approved"` no `current.json` e execute `/plan`.
 - **`ask` com perguntas** (`questions` do `show` não vazio): imprima o `text_md` e faça um `AskUserQuestion` com as `questions` do `show` como vieram (`header`, `question`, `options` com `label`/`description`, `multiSelect: false`); não reescreva, não reordene e não marque recomendação, o script já resolveu. Para cada resposta, ache o `id` da opção pelo `label` escolhido e grave:
   ```bash
-  python3 ~/.claude/bin/wf-report.py answer spec --workflow-dir "$WF_DIR" --question <id da pergunta> --option <id da opção>
+  python3 ~/.claude/smart-flow/bin/wf-report.py answer spec --workflow-dir "$WF_DIR" --question <id da pergunta> --option <id da opção>
   ```
   Texto livre (Other): escreva-o com **Write** em `$WF_DIR/.gate-answer.md` e troque `--option <id>` por `--text-file "$WF_DIR/.gate-answer.md"`. Depois rode o `show` de novo: `approved` → atualize `status` para `"spec_approved"` e execute `/plan`; `revising` → 5e.
 - **`ask` sem perguntas** (`questions` vazio, ou `{"status":"absent"}`): imprima o `text_md` (ou "resumo indisponível" sem bloco) e faça a pergunta única `AskUserQuestion` ("Spec aprovada para planejar?"):
@@ -107,7 +107,7 @@ python3 ~/.claude/bin/wf-report.py show spec --workflow-dir "$WF_DIR"
   - **Ajustar**: o usuário escreve o ajuste em Other; grave-o com **Write** em `$WF_DIR/.gate-answer.md`, rode `answer spec --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"` (leva a `revising`) e siga para 5e.
   - **Rejeitar**: `answer spec --workflow-dir "$WF_DIR" --reject`, rode `stage-end challenge --status blocked` (mesmo `--summary-file`), mantenha o `status` do `current.json` e encerre o turno.
   - Sem bloco ("resumo indisponível") não há o que gravar com `answer`: Aprovar e Rejeitar seguem igual sem ele, e Ajustar aplica o texto na `spec.md` e repete o gate desde 5a.
-- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/bin/wf-report.py decision challenge --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
+- Toda resposta do usuário também vira decisão: escreva-a com **Write** em `$WF_DIR/.decision.md` e rode `python3 ~/.claude/smart-flow/bin/wf-report.py decision challenge --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
 
 ### 5e. Revising
 

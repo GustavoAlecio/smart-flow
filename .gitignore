@@ -14,3 +14,6 @@ skills/orcamento/assets/
 
 # stacks: env de teste de integração (credenciais) fica local
 stacks/*.env
+
+# stacks: machine-specific profile (absolute paths) stays local
+stacks/kotlin-jvm.json

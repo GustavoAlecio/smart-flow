@@ -65,5 +65,5 @@
   "g2_device": "local-http",
   "rules_dir": ".claude/rules",
   "adr_dir": "docs/adr",
-  "g2_runtime": "Backend Go: não suba o servidor (exige serviços externos reais). Valide comportamento HTTP pelos testes httptest dos handlers. Quando o env de integração existir (~/.claude/stacks/go.env), rode os testes com tag integration: `set -a; . ~/.claude/stacks/go.env; set +a; go test -race -count=1 -tags integration <pacotes tocados>`. Rode também o lint do projeto. Critério que só se prova com serviço externo real é UNTESTABLE."
+  "g2_runtime": "Backend Go: não suba o servidor (exige serviços externos reais). Valide comportamento HTTP pelos testes httptest dos handlers. Quando o env de integração existir (~/.claude/smart-flow/stacks/go.env), rode os testes com tag integration: `set -a; . ~/.claude/smart-flow/stacks/go.env; set +a; go test -race -count=1 -tags integration <pacotes tocados>`. Rode também o lint do projeto. Critério que só se prova com serviço externo real é UNTESTABLE."
 }

@@ -8,7 +8,7 @@ Uso: `/adr <subcomando> [args]`. Sem subcomando → `list`.
 ```bash
 REPO=$(git rev-parse --show-toplevel)
 ADR_DIR="$REPO/docs/adr"
-source ~/.claude/bin/get-project.sh
+source ~/.claude/smart-flow/bin/get-project.sh
 WF_DIR="$HOME/.claude/workflow/$(get-project-name)"
 SUBMODULE=$(git -C "$ADR_DIR" rev-parse --show-superproject-working-tree 2>/dev/null)
 ```
@@ -53,13 +53,13 @@ tags: []
 
 ## Subcomandos
 
-- **new `<título>`** — `python3 ~/.claude/bin/adr-index.py next-id "$REPO"` para o id. Pergunte contexto, decisão, alternativas e `affects` (proponha os globs a partir do código). Status `proposed`. Reindex.
+- **new `<título>`** — `python3 ~/.claude/smart-flow/bin/adr-index.py next-id "$REPO"` para o id. Pergunte contexto, decisão, alternativas e `affects` (proponha os globs a partir do código). Status `proposed`. Reindex.
 - **accept `<id>`** — `proposed` → `accepted`. Reindex.
 - **supersede `<id>` `<novo título>`** — cria o novo ADR com `supersedes: [<id>]`; no antigo, só troca `status: superseded` e `superseded_by`. Não edite o corpo do antigo. Reindex.
 - **deprecate `<id>`** — `status: deprecated` + uma linha em Consequências com o motivo. Reindex.
 - **list** — mostre o `INDEX.md` (reindex antes se estiver desatualizado).
 - **show `<id>`** — conteúdo + ADRs ligados por wikilink/supersedes.
-- **reindex** — `python3 ~/.claude/bin/adr-index.py reindex "$REPO"`.
+- **reindex** — `python3 ~/.claude/smart-flow/bin/adr-index.py reindex "$REPO"`.
 - **propose** — usado pelo `/complete`: recebe decisões candidatas (do `tot-plan` e dos `decisions` do dev-implementer), descarta as triviais ou já cobertas por ADR existente, e cria as restantes como `proposed`. Mostre a lista e peça OK antes de gravar. Em submódulo, grave a lista em `$WF_DIR/adr-candidates.md` em vez de criar ADRs.
 
 ## Regras

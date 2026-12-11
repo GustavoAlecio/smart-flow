@@ -15,8 +15,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-BIN = Path.home() / ".claude" / "bin"
-STACKS = Path.home() / ".claude" / "stacks"
+BIN = Path.home() / ".claude" / "smart-flow" / "bin"
+STACKS = Path.home() / ".claude" / "smart-flow" / "stacks"
 BLOCKING = {"critical", "major"}
 TAIL = 4000
 
@@ -241,7 +241,7 @@ def main():
             if lack:
                 for t in tag_files:
                     findings.append({"id": "G0-TEST-ENV", "severity": "major", "file": t, "line": 0, "rule_ref": "test_env",
-                                     "message": f"tagged test needs {', '.join(lack)} (env or ~/.claude/stacks/{a.stack}.env)"})
+                                     "message": f"tagged test needs {', '.join(lack)} (env or ~/.claude/smart-flow/stacks/{a.stack}.env)"})
             else:
                 i = tc["cmd"].index("{pkgs}") if "{pkgs}" in tc["cmd"] else len(tc["cmd"])
                 runs.append((tag_files, tc["cmd"][:i] + tagged["args"] + tc["cmd"][i:]))

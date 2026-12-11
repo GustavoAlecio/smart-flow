@@ -1,4 +1,4 @@
-import { loadWorkflow as load } from '../engine/workflow-runner.mjs'
+import { loadWorkflow as load } from '../runner/workflow-runner.mjs'
 
 // Tests stub G0 and rollback by label like any agent; this turns those stubs into what exec() returns.
 export function execVia(agent, cmds = {}) {

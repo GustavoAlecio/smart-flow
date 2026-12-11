@@ -12,7 +12,7 @@ import { createLog } from "./log.mjs";
 import { loadWorkflow, sdkAgent, shExec } from "./workflow-runner.mjs";
 
 const HOME = join(homedir(), ".claude");
-const BIN = join(HOME, "bin");
+const BIN = join(HOME, "smart-flow", "bin");
 const LADDER = ["haiku", "sonnet", "opus", "fable"];
 const TIER0 = { S: "haiku", M: "sonnet", L: "opus" };
 

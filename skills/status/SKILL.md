@@ -7,7 +7,7 @@ description: Mostra o estado atual do Fluxo Smart — qual etapa foi concluida, 
 
 Primeiro, detecte o nome do projeto atual:
 ```bash
-source ~/.claude/bin/get-project.sh
+source ~/.claude/smart-flow/bin/get-project.sh
 get-project-name
 ```
 

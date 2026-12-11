@@ -13,7 +13,7 @@ const A = args || {}
 const RANK = { haiku: 0, sonnet: 1, opus: 2, fable: 3 }
 const BLOCKING = ['critical', 'major']
 const MAX_ROUNDS = A.max_rounds ?? 2
-const BIN = '~/.claude/bin'
+const BIN = '~/.claude/smart-flow/bin'
 
 const FINDING = {
   type: 'object',

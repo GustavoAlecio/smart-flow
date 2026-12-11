@@ -34,7 +34,7 @@ elif [ "$MODE" = "end" ]; then
 
     python3 - "$TMP_FILE" "$END_TS" "$STEP_NAME" "$WORKFLOW_DIR" << 'PYEOF'
 import json, sys
-sys.path.insert(0, str(__import__("pathlib").Path.home() / ".claude" / "bin"))
+sys.path.insert(0, str(__import__("pathlib").Path.home() / ".claude" / "smart-flow" / "bin"))
 from current_json import update_current_json
 
 tmp_file = sys.argv[1]

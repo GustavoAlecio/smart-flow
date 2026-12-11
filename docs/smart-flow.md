@@ -160,10 +160,10 @@ Each run writes to `~/.claude/workflow/<project>/runs/<run-id>/`:
 Routing stats come from production and only show the model that ran. Evals replay finished cycles under a variant to see what a change does before it ships.
 
 ```bash
-python3 ~/.claude/bin/eval-case.py capture --cycle ~/.claude/projects/<p>/history/<cycle>   # once per cycle
-python3 ~/.claude/bin/eval-case.py list
+python3 ~/.claude/smart-flow/bin/eval-case.py capture --cycle ~/.claude/projects/<p>/history/<cycle>   # once per cycle
+python3 ~/.claude/smart-flow/bin/eval-case.py list
 node engine/eval.mjs --case <name>[,<name>…] [--variant v.json] [--repeat 3] [--out DIR]
-python3 ~/.claude/bin/eval-report.py DIR [--baseline baseline]
+python3 ~/.claude/smart-flow/bin/eval-report.py DIR [--baseline baseline]
 ```
 
 - **Case.** `capture` freezes what `smart-implement` saw (base tree, tasks without ladder state, plan, spec, stack) and the tree the cycle accepted. Both trees are pinned as `refs/evals/<name>/{base,final}` so `git gc` keeps them. Cases live in `~/.claude/evals/cases/`; a cycle with no test in its diff has no oracle and is refused.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Must stay sourceable from zsh too: skills run `source ~/.claude/bin/get-project.sh` in the user's shell.
+# Must stay sourceable from zsh too: skills run `source ~/.claude/smart-flow/bin/get-project.sh` in the user's shell.
 # Same rule as projectNameFor/inspectDirectory in app/lib/data; app/test/data/project_name_test.dart checks parity.
 get-project-name() {
     local top root common raw remote name workflow

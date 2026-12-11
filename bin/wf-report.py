@@ -20,6 +20,14 @@ Stage report for the smart pipeline: $WF_DIR/report.json, written only by this s
                             | --approve | --reject)
   wf-report.py show        spec|plan|tasks|pr --workflow-dir W
   wf-report.py reopen      pr --workflow-dir W
+  wf-report.py seed        --workflow-dir W (--tracker JSON [--card-url URL] | --manual-file MD) [--session ID]
+  wf-report.py active      --workflow-dir W (--tracker JSON | --manual-file MD)
+
+`seed` is the only way in for an entry pipeline (kickoff): it writes the spine of a new cycle into
+current.json (tracker, work_item_type feature, status triaged; drops the previous cycle identity) and
+then runs `stage-start kickoff`. `active` prints NO_ACTIVE_FLOW, SAME_FLOW <status> or
+OTHER_FLOW <kind> <id> <status>: a manual flow is the same when its description matches, a card when
+kind and id match. Neither reads anything the caller has to know about current.json.
 
 `gate` prints `ask` or `skip` from the stage's brief (the stop table), never from the autopilot
 flag. Required gates are spec, pr and the names in ~/.claude/workflow/gates.json
@@ -107,7 +115,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path.home() / ".claude" / "bin"))
+sys.path.insert(0, str(Path.home() / ".claude" / "smart-flow" / "bin"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from current_json import read_current_json, update_json  # noqa: E402
 from glob_util import glob_re  # noqa: E402
@@ -1220,6 +1228,58 @@ def cmd_show(a, wf: Path, cycle: dict) -> str:
     return dumps_compact(render(block) if isinstance(block, dict) else {"status": "absent"})
 
 
+SEED_DROP = ("feature", "start_date", "end_date", "phases", "manual_description")
+
+
+def seed_tracker(a):
+    """The tracker ref and the manual description (or None) from --tracker/--manual-file."""
+    if a.manual_file:
+        try:
+            return {"kind": "manual"}, Path(a.manual_file).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise InputError(f"arquivo ilegível: {a.manual_file} ({e})")
+    try:
+        ref = json.loads(a.tracker)
+    except ValueError as e:
+        raise InputError(f"--tracker não é JSON ({e})")
+    if not isinstance(ref, dict) or not ref.get("kind") or not ref.get("id"):
+        raise InputError(f"--tracker precisa de kind e id (valor: {excerpt(a.tracker)})")
+    if getattr(a, "card_url", None):
+        ref["url"] = a.card_url
+    return ref, None
+
+
+def cmd_seed(a):
+    ref, desc = seed_tracker(a)
+    seed = {"tracker": ref, "work_item_type": "feature", "status": "triaged"}
+    if desc is not None:
+        seed["manual_description"] = desc
+
+    def modify(d):
+        for k in SEED_DROP:
+            d.pop(k, None)
+        d.update(seed)
+        return d
+
+    update_json(Path(a.workflow_dir) / "current.json", Path(a.workflow_dir) / ".current.json.lock", modify, default={})
+
+
+def cmd_active(a) -> str:
+    ref, desc = seed_tracker(a)
+    cur = read_current_json(a.workflow_dir)
+    status = cur.get("status")
+    if status in (None, "verified"):
+        return "NO_ACTIVE_FLOW"
+    tracker = cur.get("tracker") if isinstance(cur.get("tracker"), dict) else {}
+    if desc is not None:
+        same = tracker.get("kind") == "manual" and (cur.get("manual_description") or "").strip() == desc.strip()
+    else:
+        same = tracker.get("kind") == ref["kind"] and str(tracker.get("id")) == str(ref["id"])
+    if same:
+        return f"SAME_FLOW {status}"
+    return f"OTHER_FLOW {tracker.get('kind') or '-'} {tracker.get('id') or '-'} {status}"
+
+
 def parse_args():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1289,6 +1349,15 @@ def parse_args():
     sp = sub.add_parser("reopen")
     sp.add_argument("name", choices=["pr"])
     sp.add_argument("--workflow-dir", required=True)
+    for name in ("seed", "active"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--workflow-dir", required=True)
+        grp = sp.add_mutually_exclusive_group(required=True)
+        grp.add_argument("--tracker")
+        grp.add_argument("--manual-file")
+        if name == "seed":
+            sp.add_argument("--card-url")
+            sp.add_argument("--session")
     a = p.parse_args()
     if a.cmd == "answer":
         if a.option is None and a.text_file is None and not (a.approve or a.reject):
@@ -1374,6 +1443,16 @@ def main():
     if a.cmd == "gate":
         print(cmd_gate(a))
         return
+    if a.cmd in ("seed", "active"):
+        try:
+            if a.cmd == "active":
+                print(cmd_active(a))
+                return
+            cmd_seed(a)
+        except InputError as e:
+            print(f"wf-report: {e}", file=sys.stderr)
+            sys.exit(2)
+        a.cmd, a.stage = "stage-start", "kickoff"
     try:
         inputs = load_inputs(a)
     except InputError as e:

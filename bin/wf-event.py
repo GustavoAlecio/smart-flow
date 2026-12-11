@@ -16,7 +16,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path.home() / ".claude" / "bin"))
+sys.path.insert(0, str(Path.home() / ".claude" / "smart-flow" / "bin"))
 from current_json import update_current_json  # noqa: E402
 from wf_gate import bind_revision  # noqa: E402
 

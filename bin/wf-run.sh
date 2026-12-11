@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ~/.claude/bin is a link into the repo: the engine sits next to it there.
+# ~/.claude/smart-flow is a link to the repo: the runner sits next to bin/ there.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
-exec node "$ROOT/engine/wf-run.mjs" "$@"
+exec node "$ROOT/runner/wf-run.mjs" "$@"
