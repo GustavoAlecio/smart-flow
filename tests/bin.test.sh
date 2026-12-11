@@ -1589,6 +1589,9 @@ rx = re.compile(profiles["flutter"]["detect_regex"], re.M)
 assert rx.search("dependencies:\n  flutter:\n    sdk: flutter\n")
 assert rx.search("dependencies:\n  flutter:\n    sdk: 'flutter'\n")
 assert not rx.search("name: pkg\nenvironment:\n  sdk: ^3.4.0\n")
+assert rx.search("dependencies:\n  flutter:\n    sdk: flutter  # pinned\n")
+assert rx.search("dependencies:\n  flutter: {sdk: flutter}\n")
+assert not rx.search("dependencies:\n  x:\n    sdk: flutter_tools\n")
 PYS
 
 echo "- to-slug: accents are transliterated"

@@ -118,7 +118,7 @@ Unconditional stops (a blocking challenge, `backtrack`, `blocked`, an existing b
 ```json
 {
   "detect": ["pubspec.yaml"],
-  "detect_regex": "^\\s+sdk:\\s*['\"]?flutter['\"]?\\s*$",
+  "detect_regex": "(^\\s+|\\{\\s*)sdk:\\s*['\"]?flutter\\b",
   "autofix": [["dart", "format", "{files}"]],
   "codegen": { "when_regex": "^part '.*\\.(freezed|g)\\.dart';", "cmd": ["dart", "run", "build_runner", "build", "--delete-conflicting-outputs"] },
   "analyze": { "cmd": ["dart", "analyze", "--format=machine", "{files}"], "parser": "dart_machine" },
