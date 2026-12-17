@@ -126,7 +126,7 @@ test('trace entries carry blocking findings ≤300', async () => {
   assert.deepEqual(v.trace.filter(e => e.role.startsWith('g1')).map(e => e.findings), [[], []])
 })
 
-test('g1/escalate prompts pass --attempt', async () => {
+test('g1/escalate events carry --attempt and the g1 verdict', async () => {
   const prompts = {}
   const cmds = {}
   let n = 0
@@ -134,22 +134,23 @@ test('g1/escalate prompts pass --attempt', async () => {
   const agent = (p, o) => { prompts[o.label] = p; return base(p, o) }
   const r = await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }]), agent, exec: execVia(agent, cmds) })
   assert.equal(r.status, 'done')
-  assert.match(prompts['g1:T1#1'], /--role g1 --task T1 --attempt 1 --tier haiku /)
-  assert.match(prompts['g1:T1#2'], /--role g1 --task T1 --attempt 2 --tier haiku /)
-  assert.match(prompts['g1:T1#3'], /--role g1 --task T1 --attempt 3 --tier sonnet /)
+  assert.match(cmds['event:g1:T1#1'], /--role 'g1' --task 'T1' --attempt '1' --tier 'haiku' --verdict 'fail' --count '1'$/)
+  assert.match(cmds['event:g1:T1#2'], /--role 'g1' --task 'T1' --attempt '2' --tier 'haiku' --verdict 'fail' --count '1'$/)
+  assert.match(cmds['event:g1:T1#3'], /--role 'g1' --task 'T1' --attempt '3' --tier 'sonnet' --verdict 'pass' --count '0'$/)
+  assert.ok(!Object.values(prompts).some(p => p.includes('wf-event.py')), 'agents no longer log events')
   assert.match(cmds['rollback:T1'], /wf-checkpoint\.sh restore \/r cp0$/)
   assert.match(cmds['event:T1'], /--role escalate --task T1 --attempt 2 --tier sonnet /)
 })
 
-test('dev prompt registers the task checkpoint in the start event', async () => {
-  const prompts = []
+test('the dev start event registers the task checkpoint', async () => {
+  const cmds = {}
   const agent = async (p, o) => {
-    if (o.label.startsWith('dev')) { prompts.push(p); return { status: 'done', summary: 's', files_changed: ['lib/a.dart'] } }
+    if (o.label.startsWith('dev')) return { status: 'done', summary: 's', files_changed: ['lib/a.dart'] }
     if (o.label.startsWith('g0')) return pass('G0')
     return pass('G1')
   }
-  await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }]), agent })
-  assert.match(prompts[0], /--role dev --task T1 --attempt 1 --tier haiku --verdict start --checkpoint cp0/)
+  await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }]), agent, exec: execVia(agent, cmds) })
+  assert.match(cmds['event:dev:T1#1'], /--role 'dev' --task 'T1' --attempt '1' --tier 'haiku' --verdict 'start' --checkpoint 'cp0'$/)
 })
 
 test('dev without structured result: gates judge the diff and the task can still pass', async () => {
@@ -214,16 +215,16 @@ test('verify with skip_g2 never spawns the QA agent', async () => {
 })
 
 test('the next task checkpoint is the file gate_g0 wrote, not the snapshot it printed', async () => {
-  const prompts = []
+  const cmds = {}
   const agent = async (p, o) => {
-    if (o.label.startsWith('dev')) { prompts.push(p); return { status: 'done', summary: 's', files_changed: ['lib/a.dart'] } }
+    if (o.label.startsWith('dev')) return { status: 'done', summary: 's', files_changed: ['lib/a.dart'] }
     if (o.label.startsWith('g0')) return { ...pass('G0'), snapshot: 'printed-sha' }
     return pass('G1')
   }
-  const r = await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }, { id: 'T2', complexity: 'S' }]), agent })
-  assert.match(prompts[1], /--checkpoint @\/d\/checkpoints\/T1\.tree/)
+  const r = await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }, { id: 'T2', complexity: 'S' }]), agent, exec: execVia(agent, cmds) })
+  assert.match(cmds['event:dev:T2#1'], /--checkpoint '@\/d\/checkpoints\/T1\.tree'$/)
   assert.equal(r.checkpoint, '@/d/checkpoints/T2.tree')
-  assert.ok(!prompts.join('\n').includes('printed-sha'))
+  assert.ok(!Object.values(cmds).join('\n').includes('printed-sha'))
 })
 
 test('verify G2 prompt uses stack.g2_runtime when present and the dart MCP text otherwise', async () => {
@@ -241,4 +242,25 @@ test('verify G2 prompt uses stack.g2_runtime when present and the dart MCP text 
   assert.ok(!withRuntime.includes('dart MCP'))
   const without = await run(STACK)
   assert.ok(without.includes('dart MCP'))
+})
+
+test('G1 gets the diff files and matched ADRs precomputed; a failed lookup leaves it to the agent', async () => {
+  const prompts = {}
+  const agent = async (p, o) => {
+    prompts[o.label] = p
+    if (o.label.startsWith('dev')) return { status: 'done', summary: 's', files_changed: ['lib/a.dart'] }
+    return pass(o.label.startsWith('g0') ? 'G0' : 'G1')
+  }
+  const cmds = {}
+  await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }]), agent, exec: execVia(agent, cmds) })
+  assert.match(cmds['scope:T1#1'], /wf-checkpoint\.sh changed \/r cp0\) \|\| exit 1;.*adr-index\.py match \/r --dir docs\/adr; echo '--rules--'; .*adr-index\.py rules \/r --dir \.claude\/rules$/)
+  assert.match(prompts['g1:T1#1'], /ADRs aceitos que casam com o diff \(já calculado, não rode o adr-index\): docs\/adr\/0001-a\.md\. Arquivos do diff: lib\/a\.dart\./)
+  assert.match(prompts['g1:T1#1'], /Rules que se aplicam ao diff \(já calculado, leia estas\): \.claude\/rules\/bloc\.md\./)
+  assert.ok(!prompts['g1:T1#1'].includes('adr-index.py match'))
+  assert.match(prompts['dev:T1#1@haiku'], /Rules do projeto: \/r\/\.claude\/rules \(leia as que casam/)
+  assert.match(prompts['dev:T1#1@haiku'], /ADRs relevantes: rode `python3 .*adr-index\.py match/)
+
+  const broken = async (cmd, o) => (o.label.startsWith('scope') ? { code: 1, stdout: '', stderr: 'git' } : execVia(agent)(cmd, o))
+  await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }]), agent, exec: broken })
+  assert.match(prompts['g1:T1#1'], /ADRs relevantes: rode `python3 .*adr-index\.py match/)
 })

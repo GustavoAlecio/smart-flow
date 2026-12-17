@@ -123,22 +123,43 @@ function decide({ g1, g2, skipG2 }) {
 
 const blocking = v => (v && v.findings ? v.findings.filter(f => BLOCKING.includes(f.severity)).map(f => ({ ...f, gate: v.gate })) : [])
 const slim = f => ({ id: f.id, severity: f.severity, file: f.file, line: f.line, rule_ref: f.rule_ref, message: (f.message || '').slice(0, 300) })
+const event = (label, f) => exec(`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --stage verify ${Object.entries(f).filter(([, v]) => v != null).map(([k, v]) => `--${k} '${v}'`).join(' ')}`, { label: `event:${label}`, phase: 'Ops' })
 const topTier = tasks => tasks.reduce((t, x) => (RANK[x.tier] > RANK[t] ? x.tier : t), 'opus')
 const trace = []
 
-function g1Prompt(reviewer, round) {
+// Changed files plus the accepted ADRs and the rules they hit, computed once instead of by every reviewer; null leaves the lookup to the agent.
+async function diffScope(cp, label) {
+  const idx = `python3 ${BIN}/adr-index.py`
+  const r = await exec(`f=$(bash ${BIN}/wf-checkpoint.sh changed ${A.project_path} ${cp}) || exit 1; printf '%s\\n' "$f"; echo '--adr--'; printf '%s\\n' "$f" | ${idx} match ${A.project_path} --dir ${A.stack.adr_dir}; echo '--rules--'; printf '%s\\n' "$f" | ${idx} rules ${A.project_path} --dir ${A.stack.rules_dir}`,
+    { label: `scope:${label}`, phase: 'G1' })
+  const m = r.code === 0 ? r.stdout.match(/^([\s\S]*)--adr--\n([\s\S]*)--rules--\n([\s\S]*)$/) : null
+  if (!m) return null
+  const lines = s => s.split('\n').map(l => l.trim()).filter(Boolean)
+  return { files: lines(m[1]), adrs: lines(m[2]), rules: lines(m[3]) }
+}
+const list = (xs, none) => (xs.length ? xs.join(', ') : none)
+const rulesLine = scope => scope
+  ? `Rules que se aplicam ao diff (já calculado, leia estas): ${list(scope.rules, 'nenhuma')}.`
+  : `Rules do projeto: ${A.project_path}/${A.stack.rules_dir} (leia as que casam com os arquivos tocados; ausente = sem rules)`
+const adrLine = scope => scope
+  ? `ADRs aceitos que casam com o diff (já calculado, não rode o adr-index): ${list(scope.adrs, 'nenhum')}. Arquivos do diff: ${list(scope.files, 'nenhum')}.`
+  : `ADRs relevantes: rode \`python3 ${BIN}/adr-index.py match ${A.project_path} --dir ${A.stack.adr_dir} <arquivos>\` e leia os que voltarem.`
+
+function g1Prompt(reviewer, round, scope) {
   return `Repo: ${A.project_path}
 Você é o gate G1 (arquitetural) do ciclo inteiro, lente ${reviewer}. Ignore o formato em array JSON da sua definição: devolva pela StructuredOutput com gate="G1:${reviewer}".
 Escopo: o diff do ciclo, \`bash ${BIN}/wf-checkpoint.sh diff ${A.project_path} ${A.base_checkpoint}\`.
-Referências: spec ${A.spec_path}, plano ${A.plan_path}, rules em ${A.project_path}/${A.stack.rules_dir}, ADRs via \`python3 ${BIN}/adr-index.py match ${A.project_path} --dir ${A.stack.adr_dir} <arquivos>\`${A.lessons_path ? `, lessons ${A.lessons_path}` : ''}.
+Referências: spec ${A.spec_path}, plano ${A.plan_path}${A.lessons_path ? `, lessons ${A.lessons_path}` : ''}.
+${rulesLine(scope)}
+${adrLine(scope)}
 Mapa da org: se existir .map/index.md em ${A.project_path} ou numa pasta acima (nunca abaixo), leia o índice e as notas/gerados relevantes antes de buscar no código; nota STALE não é confiável; o mapa descreve origin/development.
 Foque no que só aparece olhando o conjunto: fronteiras entre camadas/pacotes, contratos entre tasks, duplicação entre arquivos, DI/rotas registradas, estado inconsistente entre BLoCs.
 critical/major exigem linha, cenário concreto e rule_ref (rule, ADR ou convenção do CLAUDE.md). Resto é minor/nit.
-Rodada ${round}. Ao final: \`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --role g1 --stage verify --verdict <pass|fail> --count <n bloqueantes> --note ${reviewer}\``
+Rodada ${round}.`
 }
 
 function g2RuntimeStep() {
-  const tools = 'com as ferramentas do dart MCP (launch_app, flutter_driver, get_widget_tree, get_runtime_errors, hot_reload). Pare o app ao terminar (stop_app).'
+  const tools = `subindo em background com \`flutter --print-dtd run -d <device> --pid-file ${A.run_dir}/g2-app.pid ...\` (saída num log), conectando o dart MCP pelo endereço "Dart Tooling Daemon" do log (\`dtd\` connect) e usando flutter_driver_command, widget_inspector get_widget_tree e get_runtime_errors. Ao terminar, mate o processo do pid-file.`
   const targets = Array.isArray(A.stack.g2_targets) ? A.stack.g2_targets.filter(t => t && t.device) : []
   if (!targets.length) return `Para critérios de comportamento visível, valide em runtime no device "${A.stack.g2_device}" ${tools}`
   const list = targets.map(t => `app "${t.app}" (plataforma ${t.platform}) no device "${t.device}"`).join('; ')
@@ -155,7 +176,7 @@ Mapa da org: se existir .map/index.md em ${A.project_path} ou numa pasta acima (
 4. Para cada critério: PASS / PARTIAL / FAIL / UNTESTABLE, com evidência (arquivo:linha, teste, ou o que observou no app). PASS só com evidência executada (teste que rodou, observação no app); leitura de código sem execução é UNTESTABLE. Não alegue execução de app, device ou golden sem artefato correspondente em evidence.
 5. Cada PARTIAL ou FAIL vira um finding major com o arquivo mais provável de conter a correção. Erro de runtime (exception, overflow, assert) é critical.
 6. verdict: fail se houver finding bloqueante; inconclusive se não conseguiu validar (app não subiu, device indisponível) — explique em evidence.
-Rodada ${round}. Ao final: \`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --role g2 --stage verify --verdict <pass|fail|inconclusive> --count <n bloqueantes>\``
+Rodada ${round}.`
 }
 
 async function timed(role, round, fn) {
@@ -180,9 +201,11 @@ const finish = (decision, extra = {}) => ({
 
 for (let round = 1; round <= MAX_ROUNDS + 1; round++) {
   phase('G1')
+  const scope = await diffScope(A.base_checkpoint, `r${round}`)
   const g1 = (await parallel(A.stack.g1_reviewers.map(r => () =>
-    timed(`g1:${r}`, round, () => agent(g1Prompt(r, round),
+    timed(`g1:${r}`, round, () => agent(g1Prompt(r, round, scope),
       { label: `g1:${r}:r${round}`, phase: 'G1', model: topTier(tasks), effort: 'high', agentType: r, schema: VERDICT })))))
+  await Promise.all(A.stack.g1_reviewers.map((r, i) => g1[i] && event(`g1:${r}:r${round}`, { role: 'g1', verdict: g1[i].verdict, count: blocking(g1[i]).length, note: r })))
 
   phase('G2')
   // Driving the app from a QA agent has repeatedly restarted the host session; skip_g2 leaves UI QA to a human,
@@ -191,10 +214,16 @@ for (let round = 1; round <= MAX_ROUNDS + 1; round++) {
   if (!A.skip_g2) {
     g2 = await timed('g2', round, () => agent(qaPrompt(round),
       { label: `g2:r${round}`, phase: 'G2', model: 'sonnet', agentType: A.stack.g2_agent, schema: QA }))
+    if (g2) await event(`g2:r${round}`, { role: 'g2', verdict: g2.verdict, count: blocking(g2).length })
     if (g2 && g2.verdict === 'inconclusive') {
       g2 = await timed('g2', round, () => agent(qaPrompt(round),
         { label: `g2:r${round}:opus`, phase: 'G2', model: 'opus', effort: 'high', agentType: A.stack.g2_agent, schema: QA }))
+      if (g2) await event(`g2:r${round}:opus`, { role: 'g2', verdict: g2.verdict, count: blocking(g2).length, note: 'opus' })
     }
+    // Running the app rewrites platform build files (Podfile, pbxproj); left there they read as REVISION_CHANGED.
+    if (revisionStart && A.stack.g2_build_paths?.length)
+      await exec(`bash ${BIN}/wf-checkpoint.sh restore ${A.project_path} ${revisionStart} ${A.stack.g2_build_paths.join(' ')}`,
+        { label: `restore-build:r${round}`, phase: 'Ops' })
   }
 
   const decision = decide({ g1, g2, skipG2: !!A.skip_g2 })

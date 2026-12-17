@@ -6,12 +6,13 @@
 #   wf-checkpoint.sh changed <repo> <tree>    -> paths changed since tree (incl. untracked)
 #   wf-checkpoint.sh numstat <repo> <tree>    -> added<TAB>deleted<TAB>path per file since tree (incl. untracked)
 #   wf-checkpoint.sh diff    <repo> <tree>    -> unified diff since tree (incl. untracked)
-#   wf-checkpoint.sh restore <repo> <tree>    -> reverts ONLY paths changed since tree
+#   wf-checkpoint.sh restore <repo> <tree> [path...] -> reverts ONLY paths changed since tree (under the paths, if given)
 set -euo pipefail
 
 CMD="${1:?cmd}"
 REPO="${2:?repo}"
 TREE="${3:-}"
+shift $(( $# < 3 ? $# : 3 ))
 # `@<file>` reads the sha from a file gate_g0.py wrote, so no LLM ever retypes a hash.
 if [ "${TREE#@}" != "$TREE" ]; then TREE="$(tr -d '[:space:]' < "${TREE#@}" 2>/dev/null || true)"; fi
 cd "$REPO"
@@ -48,7 +49,7 @@ case "$CMD" in
                 git restore --source="$TREE" --worktree -- "$path"
             fi
             n=$((n + 1))
-        done < <(git diff --name-status --no-renames "$TREE" "$CUR")
+        done < <(git diff --name-status --no-renames "$TREE" "$CUR" -- "$@")
         echo "restored $n path(s) to $TREE"
         ;;
     *) echo "usage: wf-checkpoint.sh create|changed|numstat|diff|restore <repo> [tree]" >&2; exit 2 ;;

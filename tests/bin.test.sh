@@ -19,6 +19,14 @@ echo changed >> "$T/a.txt"; echo new > "$T/n.txt"; rm "$T/s.txt"
 [ "$(git -C "$T" status --short)" = "A  s.txt" ] || fail "real index touched"
 [ "$(git -C "$T" rev-list --count HEAD)" = "1" ] || fail "commit created"
 
+echo "- wf-checkpoint: restore with paths reverts only what changed under them"
+CP2=$("$BIN/wf-checkpoint.sh" create "$T")
+mkdir -p "$T/macos"; echo pod > "$T/macos/Podfile"; echo keep >> "$T/a.txt"
+"$BIN/wf-checkpoint.sh" restore "$T" "$CP2" macos >/dev/null
+[ ! -e "$T/macos/Podfile" ] || fail "macos/Podfile not removed"
+[ "$(tail -1 "$T/a.txt")" = "keep" ] || fail "a.txt outside the paths was reverted"
+git -C "$T" checkout -q -- a.txt
+
 echo "- wf-checkpoint/wf-event: @file refs resolve to the sha gate_g0 wrote"
 REF=$(tmp)/T1.tree; echo "$CP" > "$REF"
 echo changed >> "$T/a.txt"
@@ -35,6 +43,21 @@ printf -- '---\nid: 0002\ntitle: B\nstatus: proposed\naffects: ["lib/**"]\n---\n
 [ "$(python3 "$BIN/adr-index.py" match "$T" lib/features/auth/bloc/x.dart)" = "docs/adr/0001-a.md" ] || fail "match"
 [ -z "$(python3 "$BIN/adr-index.py" match "$T" lib/main.dart)" ] || fail "proposed ADR matched"
 [ "$(python3 "$BIN/adr-index.py" next-id "$T")" = "0003" ] || fail "next-id"
+
+echo "- adr-index: rules applies unconditional rules and inline, block and scalar paths globs"
+T=$(tmp); mkdir -p "$T/.claude/rules/sub"
+printf -- '---\npaths: ["app/**"]\n---\n' > "$T/.claude/rules/inline.md"
+printf -- '---\npaths:\n  - "lib/**/bloc/**"\n  - '"'"'test/**'"'"'\n---\n' > "$T/.claude/rules/block.md"
+printf -- '---\npaths: "lib/{a,b}/*.dart"\n---\n' > "$T/.claude/rules/sub/scalar.md"
+printf 'no frontmatter\n' > "$T/.claude/rules/always.md"
+rules() { python3 "$BIN/adr-index.py" rules "$T" "$@" | tr '\n' ' '; }
+[ "$(rules lib/x/bloc/y.dart)" = ".claude/rules/always.md .claude/rules/block.md " ] || fail "rules block list"
+[ "$(rules test/a_test.dart)" = ".claude/rules/always.md .claude/rules/block.md " ] || fail "rules block single-quoted"
+[ "$(printf 'lib/a/z.dart\napp/m.dart\n' | python3 "$BIN/adr-index.py" rules "$T" | tr '\n' ' ')" = ".claude/rules/always.md .claude/rules/inline.md .claude/rules/sub/scalar.md " ] || fail "rules stdin, inline and scalar"
+[ -z "$(python3 "$BIN/adr-index.py" rules "$T/missing" lib/a.dart)" ] || fail "rules without a rules dir"
+mkdir -p "$T/docs/adr"; printf -- '---\nid: 0001\ntitle:\nstatus: accepted\naffects:\n  - "lib/**"\n---\n' > "$T/docs/adr/0001-a.md"
+python3 "$BIN/adr-index.py" reindex "$T" >/dev/null
+grep -q '^| \[\[0001-a\\|0001\]\] |  | accepted | `lib/\*\*` |' "$T/docs/adr/INDEX.md" || fail "empty key stays empty, block affects is a list"
 
 echo "- wf-event: persist folds tiers into current.json"
 W=$(tmp)

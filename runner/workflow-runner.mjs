@@ -30,6 +30,30 @@ export function shExec({ cwd, signal, log = () => {} }) {
     });
 }
 
+// Pre-approves what the stack profile already runs deterministically (format, codegen, analyze, test) and the flow's
+// own scripts, and lets agents read the cycle's spec, plan and lessons: without it an agent in acceptEdits mode, or
+// one whose allowlist lacks them, cannot run the suite and its gate comes back inconclusive.
+// SMART_FLOW_CMD_WRAPPERS names the wrappers a PreToolUse hook prepends (e.g. "rtk"): the permission check sees the
+// rewritten command, so each rule is also granted behind every wrapper.
+const FLOW_SCRIPTS = ["bash ~/.claude/smart-flow/bin/wf-checkpoint.sh", "python3 ~/.claude/smart-flow/bin/adr-index.py"];
+
+export function stackPermissions(args, wrappers = (process.env.SMART_FLOW_CMD_WRAPPERS || "").split(/\s+/).filter(Boolean)) {
+  const s = args.stack || {};
+  const cmds = [...(s.autofix || []), s.codegen?.cmd, s.analyze?.cmd, s.test?.cmd].filter(Array.isArray);
+  const heads = cmds.map((c) => {
+    const i = c.findIndex((t) => t.startsWith("-") || t.startsWith("{"));
+    return c.slice(0, Math.min(i < 0 ? c.length : i, 3)).join(" ");
+  });
+  const prefix = (s.sdk_prefix || []).join(" ");
+  const plain = [...heads, ...(prefix ? heads.filter((h) => /^(dart|flutter)\b/.test(h)).map((h) => `${prefix} ${h}`) : []), ...FLOW_SCRIPTS];
+  const allowed = [...plain, ...wrappers.flatMap((w) => plain.map((c) => `${w} ${c}`))];
+  const dirs = [args.workflow_dir, ...[args.spec_path, args.plan_path, args.lessons_path].filter(Boolean).map(dirname)];
+  return {
+    allowedTools: [...new Set(allowed.filter(Boolean))].map((c) => `Bash(${c}:*)`),
+    additionalDirectories: [...new Set(dirs.filter((d) => d && d !== args.project_path))],
+  };
+}
+
 // Built-in Claude Code agents have no file: their prompt is the claude_code preset itself.
 const BUILTIN_AGENTS = new Set(["general-purpose"]);
 
@@ -43,7 +67,7 @@ export function agentBody(type, dir) {
 // The agents Claude Code sees: G1 reviewers come from other checkouts (e.g. claude-setup), not from this repo.
 export const AGENTS_DIR = join(process.env.CLAUDE_HOME || join(homedir(), ".claude"), "agents");
 
-export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModels = {}, permissionMode = "bypassPermissions", env = {}, abortController, queryFn, log = () => {} }) {
+export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModels = {}, permissionMode = "bypassPermissions", allowedTools = [], additionalDirectories = [], env = {}, abortController, queryFn, log = () => {} }) {
   let outTokens = 0;
   let cost = 0;
   const calls = [];
@@ -58,6 +82,8 @@ export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModel
       settingSources: ["user", "project"],
       systemPrompt: { type: "preset", preset: "claude_code", ...(append ? { append } : {}) },
       env: { ...process.env, ...env },
+      ...(allowedTools.length ? { allowedTools } : {}),
+      ...(additionalDirectories.length ? { additionalDirectories } : {}),
       ...(o.schema ? { outputFormat: { type: "json_schema", schema: o.schema } } : {}),
       ...(o.effort ? { effort: o.effort } : {}),
       ...(abortController ? { abortController } : {}),

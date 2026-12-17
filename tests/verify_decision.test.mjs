@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { loadWorkflow, STACK, pass } from './harness.mjs'
+import { loadWorkflow, execVia, STACK, pass } from './harness.mjs'
 
 const verify = loadWorkflow('smart-verify')
 const tasks = [{ id: 'T1', tier: 'sonnet', files_changed: ['lib/a.dart'] }]
@@ -129,4 +129,51 @@ test('AC-08 / AC-16: everything passing is verified with counts, gates, refs and
   assert.equal(d.human_override, false)
   assert.equal(d.repo, '/r')
   assert.equal(d.revision_start, '@/d/rev.tree')
+})
+
+test('verify logs one g1 event per reviewer and the g2 event itself', async () => {
+  const cmds = {}
+  const agent = async (_p, o) => (o.label.startsWith('g1') ? pass('G1') : g2('pass', [ok()]))
+  await verify({ args: args({}), agent, exec: execVia(agent, cmds) })
+  assert.deepEqual(Object.keys(cmds).filter(k => k.startsWith('event:')), ['event:g1:flutter-architecture:r1', 'event:g1:dart-correctness:r1', 'event:g2:r1'])
+  assert.match(cmds['event:g1:dart-correctness:r1'], /--stage verify --role 'g1' --verdict 'pass' --count '0' --note 'dart-correctness'$/)
+  assert.match(cmds['event:g2:r1'], /--role 'g2' --verdict 'pass' --count '0'$/)
+})
+
+test('verify computes the cycle diff scope once per round and hands it to every reviewer', async () => {
+  const cmds = {}
+  const prompts = []
+  const agent = async (p, o) => { if (o.label.startsWith('g1')) { prompts.push(p); return pass('G1') } return g2('pass', [ok()]) }
+  await verify({ args: args({}), agent, exec: execVia(agent, cmds) })
+  assert.deepEqual(Object.keys(cmds).filter(k => k.startsWith('scope:')), ['scope:r1'])
+  assert.match(cmds['scope:r1'], /wf-checkpoint\.sh changed \/r cp0\)/)
+  assert.equal(prompts.length, 2)
+  for (const p of prompts) {
+    assert.match(p, /\(já calculado, não rode o adr-index\): docs\/adr\/0001-a\.md\. Arquivos do diff: lib\/a\.dart\./)
+    assert.match(p, /Rules que se aplicam ao diff \(já calculado, leia estas\): \.claude\/rules\/bloc\.md\./)
+  }
+})
+
+test('verify logs the G2 event of both the sonnet run and the opus retry', async () => {
+  const cmds = {}
+  const agent = async (_p, o) => (o.label.startsWith('g1') ? pass('G1') : o.label.endsWith(':opus') ? g2('pass', [ok()]) : g2('inconclusive', [ok()]))
+  await verify({ args: args({}), agent, exec: execVia(agent, cmds) })
+  assert.match(cmds['event:g2:r1'], /--role 'g2' --verdict 'inconclusive' --count '0'$/)
+  assert.match(cmds['event:g2:r1:opus'], /--role 'g2' --verdict 'pass' --count '0' --note 'opus'$/)
+})
+
+test('verify reverts only the stack build paths after G2, against the revision it judges', async () => {
+  const cmds = {}
+  const agent = async (_p, o) => (o.label.startsWith('g1') ? pass('G1') : g2('pass', [ok()]))
+  await verify({ args: args({ stack: { ...STACK, g2_build_paths: ['macos', 'pubspec.lock'] } }), agent, exec: execVia(agent, cmds) })
+  assert.match(cmds['restore-build:r1'], /wf-checkpoint\.sh restore \/r @\/d\/rev\.tree macos pubspec\.lock$/)
+})
+
+test('verify restores nothing without build paths or when G2 is skipped', async () => {
+  for (const extra of [{}, { skip_g2: true, stack: { ...STACK, g2_build_paths: ['macos'] } }]) {
+    const cmds = {}
+    const agent = async (_p, o) => (o.label.startsWith('g1') ? pass('G1') : g2('pass', [ok()]))
+    await verify({ args: args(extra), agent, exec: execVia(agent, cmds) })
+    assert.ok(!Object.keys(cmds).some(k => k.startsWith('restore-build')))
+  }
 })

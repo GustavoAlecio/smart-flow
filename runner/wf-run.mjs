@@ -1,18 +1,19 @@
 // Runs a Smart Flow workflow (workflows/<name>.js) outside the Workflow tool: agents are Agent SDK sessions, G0 and
 // rollback are plain commands. The skills start it in the background and read the result file when it exits.
 //   node wf-run.mjs <name> --args-file F [--out F] [--permission-mode auto|acceptEdits|bypassPermissions|default]
+// Without the flag the mode is SMART_FLOW_PERMISSION_MODE, else auto.
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createLog } from "./log.mjs";
-import { loadWorkflow, sdkAgent, shExec } from "./workflow-runner.mjs";
+import { loadWorkflow, sdkAgent, shExec, stackPermissions } from "./workflow-runner.mjs";
 
 const MODES = new Set(["default", "acceptEdits", "bypassPermissions", "auto", "dontAsk"]);
 const STOP_GRACE_MS = 15000;
 
 export async function runWorkflow({ name, args, permissionMode = "auto", log = () => {}, queryFn, exec, agentsDir, abortController = new AbortController() }) {
-  const sdk = sdkAgent({ cwd: args.project_path, permissionMode, abortController, queryFn, log, ...(agentsDir ? { agentsDir } : {}) });
+  const sdk = sdkAgent({ cwd: args.project_path, permissionMode, abortController, queryFn, log, ...stackPermissions(args), ...(agentsDir ? { agentsDir } : {}) });
   const primitives = {
     agent: sdk.agent,
     exec: exec || shExec({ cwd: args.project_path, signal: abortController.signal, log }),
@@ -27,7 +28,7 @@ export async function runWorkflow({ name, args, permissionMode = "auto", log = (
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { "args-file": { type: "string" }, out: { type: "string" }, "permission-mode": { type: "string", default: "auto" } },
+    options: { "args-file": { type: "string" }, out: { type: "string" }, "permission-mode": { type: "string", default: process.env.SMART_FLOW_PERMISSION_MODE || "auto" } },
   });
   const log = createLog(process.stderr);
   const [name] = positionals;

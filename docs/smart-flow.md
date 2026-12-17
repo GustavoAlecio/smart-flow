@@ -2,6 +2,8 @@
 
 A staged workflow for non-trivial tasks. Planning stages are judgment work and run on a strong model with a human gate. Execution stages run the scripts in `workflows/` through `bin/wf-run.sh`, a runner in the engine that starts each agent as an Agent SDK session and runs the deterministic steps as plain commands: each task starts on the cheapest model its complexity allows and escalates step by step when deterministic and LLM gates reject it.
 
+Every agent session gets the stack profile's own commands (format, codegen, analyze, test) and the flow's scripts pre-approved, and can read the cycle's workflow dir, so the gates can run the suite in `acceptEdits` mode too. If a `PreToolUse` hook rewrites commands behind a wrapper (for example `rtk go test`), list the wrappers in `SMART_FLOW_CMD_WRAPPERS` (space-separated, e.g. `SMART_FLOW_CMD_WRAPPERS=rtk`). Compound commands (`a && b`, `a | tail`) still need approval for each part in `acceptEdits`. The agents run in `auto` mode unless `SMART_FLOW_PERMISSION_MODE` names another (`acceptEdits`, `bypassPermissions`, ...); an explicit `--permission-mode` wins.
+
 ```
 kickoff ─► specify ─► challenge-spec ─► plan ─► tasks ─► implement ─► verify ─► complete
  (triage)   (HITL)     (adversarial)    (HITL,   (tier0    (ladder,     (G1+G2,    (ADRs, lessons,
@@ -151,7 +153,7 @@ ADRs use frontmatter (`status`, `affects`, `supersedes`, `superseded_by`) and `[
 
 Each run writes to `~/.claude/workflow/<project>/runs/<run-id>/`:
 
-- `events.jsonl`: the live, best-effort stream (G0 writes it deterministically; agents append start/end).
+- `events.jsonl`: the live, best-effort stream (G0 and the workflows write it; no agent logs to it).
 - `trace.jsonl` + `result.json`: the canonical record the workflow returns, persisted by the skill.
 
 `bin/routing-stats.py` aggregates every run, active and archived, into tier0 pass rates per complexity × risk. It suggests overrides once a bucket has at least 5 samples and passes on tier0 less than half the time.
@@ -178,7 +180,7 @@ The grade is strict on names: accepted tests import the original API, so a repla
 
 - Claude Code with dynamic workflows enabled (`/config` → Dynamic workflows).
 - `python3`, `git`, `node` (tests only).
-- Flutter stack: `dart` / `flutter` on PATH (or `fvm`), the `dart-flutter` MCP server for G2 runtime checks, and a connected device for at least one platform of the app. With `g2_device: "auto"` the harness derives the G2 runtime targets from the repo: one per app root (`pubspec.yaml` + `lib/main.dart`, monorepo members included) and platform folder (`web/`, `macos/`, `ios/`, `android/`, `windows/`, `linux/`) that has a connected device; G2 validates on all of them. A fixed device id still works.
+- Flutter stack: `dart` / `flutter` on PATH (or `fvm`), the `dart-flutter` MCP server for G2 runtime checks, and a connected device for at least one platform of the app. With `g2_device: "auto"` the harness derives the G2 runtime targets from the repo: one per app root (`pubspec.yaml` + `lib/main.dart`, monorepo members included) and platform folder (`web/`, `macos/`, `ios/`, `android/`, `windows/`, `linux/`) that has a connected device; G2 validates on all of them. A fixed device id still works. Running the app rewrites platform build files (`Podfile`, `project.pbxproj`); after G2 the workflow reverts what changed during verify under `g2_build_paths` only, so they do not read as `REVISION_CHANGED`. Any other change still does.
 
 ## When to use the full flow vs `/fix`
 

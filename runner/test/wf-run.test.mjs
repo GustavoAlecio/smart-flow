@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWorkflow } from "../wf-run.mjs";
-import { AGENTS_DIR, agentBody, shExec } from "../workflow-runner.mjs";
+import { AGENTS_DIR, agentBody, shExec, stackPermissions } from "../workflow-runner.mjs";
 
 function agentsDir(...names) {
   const dir = mkdtempSync(join(tmpdir(), "wf-agents-"));
@@ -33,7 +33,8 @@ test("runWorkflow: agents go through the SDK, G0 and rollback through exec, cost
   const r = await runWorkflow({ name: "smart-implement", args, queryFn, exec, agentsDir: agentsDir("dev-implementer", "flutter-architecture") });
   assert.equal(r.result.status, "done");
   assert.equal(r.result.tasks[0].tier, "sonnet");
-  assert.deepEqual(cmds, ["g0:T1#1", "g0:T1#2", "rollback:T1", "event:T1", "g0:T1#3"]);
+  assert.deepEqual(cmds.filter((c) => !c.startsWith("event:") && !c.startsWith("scope:")), ["g0:T1#1", "g0:T1#2", "rollback:T1", "g0:T1#3"]);
+  assert.deepEqual(cmds.filter((c) => c.startsWith("event:")), ["event:dev:T1#1", "event:g1:T1#1", "event:dev:T1#2", "event:g1:T1#2", "event:T1", "event:dev:T1#3", "event:g1:T1#3"]);
   assert.deepEqual(r.calls.map((c) => c.label), ["dev:T1#1@haiku", "g1:T1#1", "dev:T1#2@haiku", "g1:T1#2", "dev:T1#3@sonnet", "g1:T1#3"]);
   assert.equal(r.cost_usd, 3);
   assert.equal(r.out_tokens, 30);
@@ -54,4 +55,54 @@ test("agentBody: a built-in agent has no file and appends nothing", () => {
   assert.equal(agentBody("general-purpose", dir), undefined);
   writeFileSync(join(dir, "qa.md"), "---\nname: qa\n---\n\nBody.\n");
   assert.equal(agentBody("qa", dir), "Body.");
+});
+
+test("stackPermissions: pre-approves the stack's own commands and the flow scripts, and opens the cycle dirs", () => {
+  const stack = {
+    autofix: [["dart", "format", "{files}"]],
+    codegen: { cmd: ["dart", "run", "build_runner", "build", "--delete-conflicting-outputs"] },
+    analyze: { cmd: ["dart", "analyze", "--format=machine", "{files}"] },
+    test: { cmd: ["flutter", "test", "{files}"] },
+    sdk_prefix: ["fvm"],
+  };
+  const p = stackPermissions({ project_path: "/r", workflow_dir: "/w", spec_path: "/w/spec.md", plan_path: "/w/plan.md", lessons_path: "/h/p/lessons.md", stack }, []);
+  assert.deepEqual(p.allowedTools, [
+    "Bash(dart format:*)", "Bash(dart run build_runner:*)", "Bash(dart analyze:*)", "Bash(flutter test:*)",
+    "Bash(fvm dart format:*)", "Bash(fvm dart run build_runner:*)", "Bash(fvm dart analyze:*)", "Bash(fvm flutter test:*)",
+    "Bash(bash ~/.claude/smart-flow/bin/wf-checkpoint.sh:*)", "Bash(python3 ~/.claude/smart-flow/bin/adr-index.py:*)",
+  ]);
+  assert.deepEqual(p.additionalDirectories, ["/w", "/h/p"]);
+  assert.deepEqual(stackPermissions({ project_path: "/r", stack: { test: { cmd: ["go", "test", "-race", "{pkgs}"] } } }, []).allowedTools.slice(0, 1), ["Bash(go test:*)"]);
+});
+
+test("runWorkflow: every agent session gets the stack permissions", async () => {
+  const seen = [];
+  const queryFn = ({ options }) => (async function* () {
+    seen.push(options);
+    yield { type: "result", subtype: "success", is_error: false, structured_output: { gate: "G1", verdict: "pass", findings: [], status: "done", summary: "s", files_changed: ["a.go"] }, modelUsage: {}, total_cost_usd: 0, num_turns: 1 };
+  })();
+  const exec = async (_cmd, o) => (o.label.startsWith("g0") ? { code: 0, stdout: JSON.stringify({ gate: "G0", verdict: "pass", findings: [] }), stderr: "" } : { code: 0, stdout: "", stderr: "" });
+  const args = { project_path: "/r", workflow_dir: "/w", run_dir: "/w/runs/x", stack_name: "go", stack: { ...STACK, test: { cmd: ["go", "test", "{pkgs}"] } }, checkpoint: "cp0", plan_path: "/w/plan.md", spec_path: "/w/spec.md", tasks: [{ id: "T1", complexity: "S" }] };
+  await runWorkflow({ name: "smart-implement", args, queryFn, exec, agentsDir: agentsDir("dev-implementer", "flutter-architecture") });
+  assert.equal(seen.length, 2);
+  for (const o of seen) {
+    assert.ok(o.allowedTools.includes("Bash(go test:*)"), JSON.stringify(o.allowedTools));
+    assert.deepEqual(o.additionalDirectories, ["/w"]);
+  }
+});
+
+test("stackPermissions: wrappers from SMART_FLOW_CMD_WRAPPERS repeat every rule behind the wrapper", () => {
+  const args = { project_path: "/r", stack: { test: { cmd: ["go", "test", "{pkgs}"] } } };
+  const p = stackPermissions(args, ["rtk"]);
+  assert.deepEqual(p.allowedTools.filter((t) => t.startsWith("Bash(rtk ")), [
+    "Bash(rtk go test:*)", "Bash(rtk bash ~/.claude/smart-flow/bin/wf-checkpoint.sh:*)", "Bash(rtk python3 ~/.claude/smart-flow/bin/adr-index.py:*)",
+  ]);
+  const prev = process.env.SMART_FLOW_CMD_WRAPPERS;
+  process.env.SMART_FLOW_CMD_WRAPPERS = " rtk  other ";
+  try {
+    assert.ok(stackPermissions(args).allowedTools.includes("Bash(other go test:*)"));
+  } finally {
+    if (prev === undefined) delete process.env.SMART_FLOW_CMD_WRAPPERS; else process.env.SMART_FLOW_CMD_WRAPPERS = prev;
+  }
+  assert.ok(!stackPermissions(args, []).allowedTools.some((t) => t.startsWith("Bash(rtk ")));
 });

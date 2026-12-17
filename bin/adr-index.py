@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """
-ADR index and relevance lookup.
+ADR index, and ADR and rule relevance lookup.
 
   adr-index.py reindex <repo> [--dir docs/adr]           -> rewrites <dir>/INDEX.md
   adr-index.py match   <repo> [--dir docs/adr] FILE...    -> accepted ADR paths whose `affects` globs hit FILE
+  adr-index.py rules   <repo> [--dir .claude/rules] FILE... -> rules that apply to FILE: no `paths` (always) or a `paths` glob hits it
   adr-index.py next-id <repo> [--dir docs/adr]
+
+FILE... is read from stdin, one per line, when none is given.
 
 Frontmatter keys: id, title, status (proposed|accepted|deprecated|superseded), date,
 affects (glob list), supersedes, superseded_by, tags.
@@ -24,10 +27,19 @@ def parse_front(text):
     if not m:
         return {}
     meta = {}
+    key = None
     for line in m.group(1).splitlines():
+        item = re.match(r"^\s*-\s+(.*)$", line)
+        if item and key and (meta.get(key) == "" or isinstance(meta.get(key), list)):
+            meta[key] = [*meta[key], item.group(1).strip().strip("'\"")]
+            continue
         if ":" not in line:
             continue
         k, v = line.split(":", 1)
+        key = k.strip()
+        if not v.strip():
+            meta[key] = ""
+            continue
         v = v.strip()
         if v.startswith("["):
             try:
@@ -55,11 +67,21 @@ def as_list(v):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["reindex", "match", "next-id"])
+    ap.add_argument("cmd", choices=["reindex", "match", "rules", "next-id"])
     ap.add_argument("repo")
     ap.add_argument("files", nargs="*")
-    ap.add_argument("--dir", default="docs/adr")
+    ap.add_argument("--dir")
     a = ap.parse_args()
+    files = lambda: a.files or [l.strip() for l in sys.stdin if l.strip()]
+    if a.cmd == "rules":
+        root = Path(a.repo) / (a.dir or ".claude/rules")
+        hit = files()
+        for p in sorted(root.rglob("*.md")) if root.is_dir() else []:
+            pats = [glob_re(g) for g in as_list(parse_front(p.read_text()).get("paths"))]
+            if not pats or any(r.match(f) for r in pats for f in hit):
+                print(p.relative_to(a.repo))
+        return
+    a.dir = a.dir or "docs/adr"
     adrs = load(a.repo, a.dir)
 
     if a.cmd == "next-id":
@@ -78,12 +100,12 @@ def main():
         out.write_text("\n".join(rows) + "\n")
         print(f"{len(adrs)} ADR(s) -> {out}")
     else:
-        files = a.files or [l.strip() for l in sys.stdin if l.strip()]
+        hit = files()
         for x in adrs:
             if x.get("status") != "accepted":
                 continue
             pats = [glob_re(g) for g in as_list(x.get("affects"))]
-            if any(p.match(f) for p in pats for f in files):
+            if any(p.match(f) for p in pats for f in hit):
                 print(x["_path"])
 
 

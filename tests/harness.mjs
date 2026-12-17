@@ -5,6 +5,7 @@ export function execVia(agent, cmds = {}) {
   return async (cmd, o) => {
     cmds[o.label] = cmd
     if (o.label.startsWith('event')) return { code: 0, stdout: '', stderr: '' }
+    if (o.label.startsWith('scope')) return { code: 0, stdout: 'lib/a.dart\n--adr--\ndocs/adr/0001-a.md\n--rules--\n.claude/rules/bloc.md\n', stderr: '' }
     const out = await agent(cmd, o)
     if (out == null) return { code: 1, stdout: '', stderr: 'stub' }
     if ('ok' in out) return { code: out.ok ? 0 : 1, stdout: out.output, stderr: '' }

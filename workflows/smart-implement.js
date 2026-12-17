@@ -20,6 +20,8 @@ const MAX_ATTEMPTS = A.max_attempts || 5
 const PER_TIER = A.per_tier || 2
 const BIN = '~/.claude/smart-flow/bin'
 
+// The workflow writes the live event stream itself: it already holds every field, an agent would spend a turn on it and could forget.
+const event = (label, f) => exec(`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} ${Object.entries(f).filter(([, v]) => v != null).map(([k, v]) => `--${k} '${v}'`).join(' ')}`, { label: `event:${label}`, phase: 'Ops' })
 const atLeast = (floor, tier) => (RANK[tier] >= RANK[floor] ? tier : floor)
 const nextTier = t => LADDER[RANK[t] + 1] || 'human'
 const fkey = f => `${f.gate || ''}:${f.file || ''}:${f.rule_ref || f.id || ''}`
@@ -108,13 +110,31 @@ async function step(role, task, attempt, tier, fn) {
   return out
 }
 
-function context(task) {
+// Changed files plus the accepted ADRs and the rules they hit, computed once instead of by every reviewer; null leaves the lookup to the agent.
+async function diffScope(cp, label) {
+  const idx = `python3 ${BIN}/adr-index.py`
+  const r = await exec(`f=$(bash ${BIN}/wf-checkpoint.sh changed ${A.project_path} ${cp}) || exit 1; printf '%s\\n' "$f"; echo '--adr--'; printf '%s\\n' "$f" | ${idx} match ${A.project_path} --dir ${A.stack.adr_dir}; echo '--rules--'; printf '%s\\n' "$f" | ${idx} rules ${A.project_path} --dir ${A.stack.rules_dir}`,
+    { label: `scope:${label}`, phase: 'G1' })
+  const m = r.code === 0 ? r.stdout.match(/^([\s\S]*)--adr--\n([\s\S]*)--rules--\n([\s\S]*)$/) : null
+  if (!m) return null
+  const lines = s => s.split('\n').map(l => l.trim()).filter(Boolean)
+  return { files: lines(m[1]), adrs: lines(m[2]), rules: lines(m[3]) }
+}
+const list = (xs, none) => (xs.length ? xs.join(', ') : none)
+const rulesLine = scope => scope
+  ? `Rules que se aplicam ao diff (já calculado, leia estas): ${list(scope.rules, 'nenhuma')}.`
+  : `Rules do projeto: ${A.project_path}/${A.stack.rules_dir} (leia as que casam com os arquivos tocados; ausente = sem rules)`
+const adrLine = scope => scope
+  ? `ADRs aceitos que casam com o diff (já calculado, não rode o adr-index): ${list(scope.adrs, 'nenhum')}. Arquivos do diff: ${list(scope.files, 'nenhum')}.`
+  : `ADRs relevantes: rode \`python3 ${BIN}/adr-index.py match ${A.project_path} --dir ${A.stack.adr_dir} <arquivos>\` e leia os que voltarem.`
+
+function context(task, scope) {
   return [
     `Repo: ${A.project_path}`,
     `Plano: ${A.plan_path}`,
     A.lessons_path ? `Lessons do projeto (constraints): ${A.lessons_path}` : null,
-    `Rules do projeto: ${A.project_path}/${A.stack.rules_dir} (leia as que casam com os arquivos tocados; ausente = sem rules)`,
-    `ADRs relevantes: rode \`python3 ${BIN}/adr-index.py match ${A.project_path} --dir ${A.stack.adr_dir} <arquivos>\` e leia os que voltarem.`,
+    rulesLine(scope),
+    adrLine(scope),
     `Mapa da org: se existir .map/index.md em ${A.project_path} ou numa pasta acima (nunca abaixo), leia o índice e as notas/gerados relevantes antes de buscar no código; nota STALE não é confiável; o mapa descreve origin/development.`,
     `Task ${task.id} [${task.complexity}${task.risk === 'high' ? ', risco alto' : ''}] — ${task.title}`,
     task.description ? `Descrição: ${task.description}` : null,
@@ -123,14 +143,13 @@ function context(task) {
   ].filter(Boolean).join('\n')
 }
 
-function devPrompt(task, tier, attempt, feedback, cp) {
+function devPrompt(task, tier, attempt, feedback) {
   const fb = !feedback ? '' : feedback.mode === 'fix_in_place'
     ? `\n\n## Tentativa anterior reprovou — corrija no lugar\nO diff atual é da sua tentativa anterior. Corrija exatamente os findings abaixo sem reescrever o que já está certo.\n${JSON.stringify(feedback.findings, null, 2)}`
     : `\n\n## Recomeço do zero (escalado de ${feedback.previous_tier} para ${tier})\nO working tree foi restaurado para o checkpoint da task. Um modelo anterior tentou e falhou nestes pontos — não repita a abordagem que levou a eles.\nResumo da tentativa anterior: ${feedback.previous_summary || 'n/d'}\nFindings que ficaram abertos:\n${JSON.stringify(feedback.findings, null, 2)}`
   return `${context(task)}
 
 Tentativa ${attempt}, tier ${tier}.
-Antes de tudo, registre o início: \`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --role dev --task ${task.id} --attempt ${attempt} --tier ${tier} --verdict start --checkpoint ${cp}\`
 
 Implemente SOMENTE esta task, seguindo o plano. Crie os testes listados se ainda não existirem.
 - Não commite, não faça stash, não mude de branch.
@@ -139,16 +158,15 @@ Implemente SOMENTE esta task, seguindo o plano. Crie os testes listados se ainda
 - "decisions": decisões não-óbvias que tomou e que podem merecer ADR.${fb}`
 }
 
-function g1Prompt(task, checkpoint, attempt, tier) {
-  return `${context(task)}
+function g1Prompt(task, checkpoint, scope) {
+  return `${context(task, scope)}
 
 Você é o gate G1 (arquitetural) desta task. Ignore o formato de saída em array JSON da sua definição: devolva pela ferramenta StructuredOutput no schema dado, com gate="G1".
 Escopo: SOMENTE o diff desta task: \`bash ${BIN}/wf-checkpoint.sh diff ${A.project_path} ${checkpoint}\`.
 Julgue contra rules do projeto, ADRs aceitos que casam com os arquivos, CLAUDE.md do projeto e o plano.
 - critical/major só com prova (linha, cenário, regra violada em rule_ref: caminho da rule ou ADR). Esses reprovam.
 - Estilo, preferência, melhoria opcional → minor/nit (não reprovam).
-- Não revise o que o G0 já cobre (format, lints do analyzer, testes).
-Ao final rode: \`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --role g1 --task ${task.id} --attempt ${attempt} --tier ${tier} --verdict <pass|fail> --count <n bloqueantes>\``
+- Não revise o que o G0 já cobre (format, lints do analyzer, testes).`
 }
 
 async function diagnose(task, history) {
@@ -191,8 +209,9 @@ for (const task of A.tasks || []) {
     attempts++; tierAttempts++
     log(`${task.id} tentativa ${attempts} @ ${tier}`)
 
+    await event(`dev:${task.id}#${attempts}`, { role: 'dev', task: task.id, attempt: attempts, tier, verdict: 'start', checkpoint: cp })
     const dev = await step('dev', task, attempts, tier, () =>
-      agent(devPrompt(task, tier, attempts, feedback, cp),
+      agent(devPrompt(task, tier, attempts, feedback),
         { label: `dev:${task.id}#${attempts}@${tier}`, phase: 'Implement', model: tier, agentType: 'dev-implementer', schema: DEV_RESULT }))
     if (agentDown) { outcome = { status: 'blocked', reason: 'agent_failed' }; break }
     // A dev that ends without the structured result may still have done the work: let the gates judge the diff.
@@ -211,11 +230,13 @@ for (const task of A.tasks || []) {
 
     let g1 = null
     if (g0.verdict === 'pass') {
+      const scope = await diffScope(cp, `${task.id}#${attempts}`)
       g1 = await step('g1', task, attempts, tier, () =>
-        agent(g1Prompt(task, cp, attempts, tier),
+        agent(g1Prompt(task, cp, scope),
           { label: `g1:${task.id}#${attempts}`, phase: 'G1', model: atLeast('opus', tier), effort: 'high', agentType: A.stack.g1_task_reviewer, schema: VERDICT }))
       if (agentDown) { outcome = { status: 'blocked', reason: 'agent_failed' }; break }
       if (!g1) { outcome = { status: 'blocked', reason: 'g1_failed_to_run' }; break }
+      await event(`g1:${task.id}#${attempts}`, { role: 'g1', task: task.id, attempt: attempts, tier, verdict: g1.verdict, count: blocking(g1).length })
     }
 
     const failing = [...blocking(g0), ...blocking(g1)]

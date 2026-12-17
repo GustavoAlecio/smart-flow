@@ -24,6 +24,7 @@
   "g1_reviewers": ["flutter-architecture", "flutter-correctness", "dart-correctness"],
   "g2_agent": "qa-flutter",
   "g2_device": "auto",
+  "g2_build_paths": ["android", "ios", "macos", "linux", "windows", "web", "pubspec.lock"],
   "rules_dir": ".claude/rules",
   "adr_dir": "docs/adr"
 }
