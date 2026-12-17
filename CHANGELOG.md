@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.0 (2026-12-17)
+
+### Features
+
+- plan: review page as a briefing with a lane map of the pieces (2d5c9c5)
+
 ## v0.1.0 (2026-12-17)
 
 ### Breaking changes
