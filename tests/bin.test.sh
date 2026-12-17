@@ -1663,6 +1663,9 @@ printf '#!/usr/bin/env bash\necho "Could not find an option named bad"\nexit 64\
 s0=$(date +%s)
 OUT=$(bash "$BIN/g2-launch.sh" start "$T" "$T/app.pid" "$T/app.log" 60 "$T/flutter" --bad) && fail "g2-launch: dead launcher exited 0"
 [ $(( $(date +%s) - s0 )) -lt 15 ] || fail "g2-launch waits the timeout for a launcher that already died"
+printf '#!/usr/bin/env bash\necho "lib/a b.dart:7:3: Error: Undefined name x."\necho "Error: Failed to compile application."\nexit 1\n' > "$T/flutter"
+OUT=$(bash "$BIN/g2-launch.sh" start "$T" "$T/app.pid" "$T/app.log" 60 "$T/flutter" -d dev1) && fail "g2-launch: compile error exited 0"
+echo "$OUT" | python3 -c "import json,sys; r=json.load(sys.stdin); assert (r['status'], r['line']) == ('build_failed', 7), r" || fail "g2-launch build_failed: $OUT"
 cat > "$T/flutter" <<'SH'
 #!/usr/bin/env bash
 for a in "$@"; do [ "$prev" = --pid-file ] && echo $$ > "$a"; prev=$a; done

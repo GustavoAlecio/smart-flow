@@ -8,6 +8,7 @@ const SCRIPTS = {
   'cache:read': () => null,
   'cache:write': () => '',
   contract: () => '{}',
+  spec: () => '## Acceptance criteria\n- [ ] **C1.** primeiro\n- [ ] **C2.** segundo\n',
   static: () => staticPass,
   'launch-stop': () => '',
   launch: () => ({ status: 'up', dtd_uri: 'ws://127.0.0.1:1/x', pid_file: '/d/g2.pid', log: '/d/g2.log' }),

@@ -134,3 +134,58 @@ test('step 4: an environment failure retries only that target, and its criteria 
   assert.deepEqual(r.report.targets.map(t => t.status), ['env_failed', 'up'])
   assert.ok(!('launch-stop:app|ios|dev1:r1' in cmds))
 })
+
+test('cache: a cached PASS whose criterion left the spec is judged again, and a restated one is not counted twice', async () => {
+  const cache = {
+    tree: 'tree1', g1: {},
+    criteria: { '**C1.** primeiro': { status: 'PASS', evidence: 'e1' }, 'C9 removido': { status: 'PASS', evidence: 'e9' } },
+  }
+  const { r, prompts } = await run({
+    qa: () => g2('pass', [ok('C1. primeiro'), ok('C2.')]),
+    stubs: { 'cache:read': () => cache },
+  })
+  assert.match(prompts['g2:r1'], /Já aprovados nesta mesma árvore .*"\*\*C1\.\*\* primeiro"/)
+  assert.doesNotMatch(prompts['g2:r1'], /C9 removido/)
+  assert.deepEqual(r.decision.criteria, { total: 2, passed: 2, failed: 0, partial: 0, untestable: 0 })
+})
+
+test('cache: an unreadable spec carries no cached criterion', async () => {
+  const cache = { tree: 'tree1', g1: {}, criteria: { c1: { status: 'PASS', evidence: 'e' } } }
+  const { prompts } = await run({ stubs: { 'cache:read': () => cache, spec: () => null } })
+  assert.doesNotMatch(prompts['g2:r1'], /Já aprovados/)
+})
+
+test('step 4: a target that does not compile reenters the ladder with the file, without a retry and without G2', async () => {
+  const cmd = { cwd: '/r', flutter: 'flutter', run_args: ['-d', 'dev1'] }
+  const cache = { tree: 'tree1', g1: {}, criteria: {}, launch: { 'app|ios|dev1': cmd, 'app|android|dev2': cmd } }
+  let reentry = null
+  const workflow = async (name, a) => { reentry = a.tasks; return { status: 'done', checkpoint: 'cp1', tasks: a.tasks.map(t => ({ id: t.id, status: 'done' })), trace: [] } }
+  let launches = 0
+  const { r, calls, cmds } = await run({
+    extra: { stack: launchStack, max_rounds: 1 },
+    workflow,
+    stubs: {
+      'cache:read': () => cache,
+      tree: l => (l === 'tree:r1' ? 'tree1' : 'tree2'),
+      launch: l => (l.startsWith('launch:app|ios') && ++launches === 1
+        ? { status: 'build_failed', file: '/r/lib/a.dart', line: 7, log: '/d/ios.log', log_tail: "lib/a.dart:7:3: Error: Undefined name 'x'." }
+        : { status: 'up', dtd_uri: 'ws://a', pid_file: '/d/a.pid' }),
+    },
+  })
+  assert.ok(!('launch:app|ios|dev1:r1#2' in cmds))
+  assert.ok(!calls.includes('g2:r1'))
+  assert.deepEqual(reentry.map(t => t.id), ['T1'])
+  assert.deepEqual(reentry[0].feedback.findings.map(f => [f.id, f.file, f.line]), [['G2-BUILD-FAIL', 'lib/a.dart', 7]])
+  assert.ok(calls.includes('g2:r2'))
+  assert.equal(r.status, 'verified')
+})
+
+test('decide: a build failure at launch is a blocking reason and leaves G2 pending', async () => {
+  const { r } = await run({
+    extra: { stack: launchStack, max_rounds: 0 },
+    stubs: { launch: () => ({ status: 'build_failed', file: '/r/lib/a.dart', line: 1, log_tail: 'x' }) },
+  })
+  assert.equal(r.status, 'blocked')
+  assert.equal(r.reason, 'VERIFY_ROUNDS_EXHAUSTED')
+  assert.deepEqual(r.decision.reasons.slice(0, 2), ['RUNTIME_BUILD_FAIL', 'G2_PENDING'])
+})
