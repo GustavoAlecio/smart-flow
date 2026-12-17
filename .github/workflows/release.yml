@@ -1,0 +1,57 @@
+name: release
+
+# Every push to main keeps one release PR (branch release/next) with the next version and its CHANGELOG section.
+# Merging that PR puts its VERSION on main, and the next run tags it and publishes the GitHub Release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Publish a merged release
+        run: |
+          [ -f VERSION ] || exit 0
+          v="v$(tr -d '[:space:]' < VERSION)"
+          git rev-parse -q --verify "refs/tags/$v" >/dev/null && exit 0
+          python3 bin/release.py notes --version "${v#v}" > "$RUNNER_TEMP/notes.md"
+          gh release create "$v" --target "$GITHUB_SHA" --title "$v" --notes-file "$RUNNER_TEMP/notes.md"
+          git fetch -q --tags
+
+      - name: Open or update the release PR
+        run: |
+          plan=$(python3 bin/release.py next)
+          open=$(gh pr list --head release/next --state open --json number --jq '.[0].number // empty')
+          if [ "$plan" = "{}" ]; then
+            [ -z "$open" ] || gh pr close "$open" --comment "Nada a lançar desde a última versão." --delete-branch
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C release/next
+          v=$(python3 bin/release.py prepare)
+          git add VERSION CHANGELOG.md
+          git commit -q -m "chore(release): v$v"
+          git push -q -f origin release/next
+          printf '%s\n' "$plan" | python3 -c 'import json,sys; print(json.load(sys.stdin)["notes_md"])' > "$RUNNER_TEMP/body.md"
+          printf '\nMerging this PR tags v%s and publishes the GitHub Release.\n' "$v" >> "$RUNNER_TEMP/body.md"
+          if [ -n "$open" ]; then
+            gh pr edit "$open" --title "chore(release): v$v" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head release/next --title "chore(release): v$v" --body-file "$RUNNER_TEMP/body.md"
+          fi
