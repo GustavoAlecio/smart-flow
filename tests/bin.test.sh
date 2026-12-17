@@ -1638,6 +1638,15 @@ cat > "$T/profile.json" <<'JSON'
 JSON
 HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack fake --checkpoint "$CP" --profile "$T/profile.json" --no-fix --suite \
   | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['verdict']=='fail'; assert [(f['id'], f['file']) for f in r['findings']] == [('G0-SUITE-FAIL', 'pkg')], r['findings']" || fail "gate_g0 suite failure"
+echo '//tag' > "$T/pkg/t_test.x"; rm -f "$T/calls.log"
+cat > "$T/profile.json" <<'JSON'
+{"detect": ["mark"], "source_ext": [".x"], "generated_suffixes": [],
+ "analyze": {"cmd": ["true"], "parser": "dart_machine", "severity_map": {}},
+ "test": {"cmd": ["sh", "-c", "echo \"$*\" >> ../calls.log", "t", "{files}"],
+          "tagged": {"regex": "^//tag", "args": ["--tag"], "env_required": []}}}
+JSON
+HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack fake --checkpoint "$CP" --tests pkg/p_test.x,pkg/t_test.x --profile "$T/profile.json" --no-fix --suite >/dev/null
+[ "$(sort "$T/calls.log" | tr '\n' '|')" = "|t_test.x --tag|" ] || fail "gate_g0 --suite still runs tagged mapped tests: $(cat "$T/calls.log")"
 
 echo "- g2-launch: an app that never prints a DTD address is an environment failure, and stop is idempotent"
 T=$(tmp)
@@ -1650,6 +1659,10 @@ chmod +x "$T/flutter"
 OUT=$(bash "$BIN/g2-launch.sh" start "$T" "$T/app.pid" "$T/app.log" 20 "$T/flutter" -d dev1) && fail "g2-launch: failed launch exited 0"
 echo "$OUT" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['status']=='env_failed' and 'Error launching' in r['log_tail'], r" || fail "g2-launch env_failed: $OUT"
 bash "$BIN/g2-launch.sh" stop "$T/app.pid" || fail "g2-launch stop without a pid file"
+printf '#!/usr/bin/env bash\necho "Could not find an option named bad"\nexit 64\n' > "$T/flutter"
+s0=$(date +%s)
+OUT=$(bash "$BIN/g2-launch.sh" start "$T" "$T/app.pid" "$T/app.log" 60 "$T/flutter" --bad) && fail "g2-launch: dead launcher exited 0"
+[ $(( $(date +%s) - s0 )) -lt 15 ] || fail "g2-launch waits the timeout for a launcher that already died"
 cat > "$T/flutter" <<'SH'
 #!/usr/bin/env bash
 for a in "$@"; do [ "$prev" = --pid-file ] && echo $$ > "$a"; prev=$a; done
@@ -1677,7 +1690,7 @@ cat > "$W/report.json" <<'JSON'
   {"id":"n2","label":"API","state":"existing","note":"n"}],"edges":[{"from":"n1","to":"n2","label":"envia"}],
   "approaches":[{"id":"a1","label":"Com fila","text":"t","chosen":true},{"id":"a2","label":"Sem fila","text":"t2"}]}}}]}
 JSON
-printf '# S\n\n## Acceptance criteria\n- [ ] **Um.** primeiro\n  continua\n- [x] Dois\n\n## Out of scope\n- nada\n' > "$W/spec.md"
+printf '# S\n\n## Acceptance criteria\n- [ ] **Um.** primeiro\n  continua\n### iOS\n- [x] Dois\n\n## Out of scope\n- nada\n' > "$W/spec.md"
 printf '# P\n\n## Decisions\n- Decisão do plano\n' > "$W/plan.md"
 python3 "$BIN/plan-review-page.py" --workflow-dir "$W" --out "$W/p.html" --status info >/dev/null || fail "plan-review-page exit"
 P=$(cat "$W/p.html")

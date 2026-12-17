@@ -62,7 +62,7 @@ test('step 3: after a reentry the reviewers see only the delta since the tree th
   })
   assert.match(cmds['scope:r1'], /changed \/r cp0\)/)
   assert.match(cmds['scope:r2'], /changed \/r tree1\)/)
-  assert.match(prompts['g1:flutter-architecture:r2'], /SÓ o que mudou desde a sua última aprovação .*diff \/r tree1`/)
+  assert.match(prompts['g1:flutter-architecture:r2'], /SÓ o que mudou desde a última revisão do G1 .*diff \/r tree1`/)
 })
 
 test('step 3: G1 judges against the plan contract and justified deviations reach the decision', async () => {

@@ -39,7 +39,7 @@ def section(md: str, names) -> list:
         return []
     items = []
     for l in lines[start + 1:]:
-        if l.startswith("#"):
+        if re.match(r"^#{1,2}\s", l):
             break
         m = re.match(r"^[-*]\s+(?:\[[ xX]\]\s+)?(.*)$", l)
         if m:

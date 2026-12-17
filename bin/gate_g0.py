@@ -254,7 +254,8 @@ def main():
     suite_roots = sorted(group(src, repo, markers)) if a.suite else []
     for run_files, run_cmd in runs:
         for root, files in group(run_files, repo, markers).items():
-            if root in suite_roots:
+            # The suite runs without the tag args, so only untagged mapped tests are already covered by it.
+            if root in suite_roots and run_cmd is tc["cmd"]:
                 continue
             rc, out, err = sh(expand(run_cmd, files, prefix), root, env=env)
             tries = 0

@@ -11,10 +11,10 @@ json_tail() { tail -c 3000 "$1" 2>/dev/null | python3 -c 'import json,sys; print
 case "${1:-}" in
     start)
         CWD="$2"; PID_FILE="$3"; LOG="$4"; TIMEOUT="$5"; FLUTTER="$6"; shift 6
-        rm -f "$PID_FILE"
+        rm -f "$PID_FILE" "$PID_FILE.launcher"
         mkdir -p "$(dirname "$LOG")"
         # stdio off the caller's pipes, or the runner waits on the app forever.
-        (cd "$CWD" && nohup $FLUTTER --print-dtd run "$@" --pid-file "$PID_FILE" </dev/null >"$LOG" 2>&1 &)
+        (cd "$CWD" && { nohup $FLUTTER --print-dtd run "$@" --pid-file "$PID_FILE" </dev/null >"$LOG" 2>&1 & echo $! > "$PID_FILE.launcher"; })
         deadline=$(( $(date +%s) + TIMEOUT ))
         while [ "$(date +%s)" -lt "$deadline" ]; do
             uri=$(grep -Eo 'Dart Tooling Daemon[^w]*ws://[^ ]+' "$LOG" 2>/dev/null | grep -Eo 'ws://[^ ]+' | head -1)
@@ -22,7 +22,9 @@ case "${1:-}" in
                 printf '{"status":"up","dtd_uri":"%s","pid_file":"%s","log":"%s"}\n' "$uri" "$PID_FILE" "$LOG"
                 exit 0
             fi
+            # flutter writes its pid file only once it gets going; a launcher that exits first (bad args) is dead too.
             if [ -f "$PID_FILE" ] && ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then break; fi
+            if ! kill -0 "$(cat "$PID_FILE.launcher" 2>/dev/null)" 2>/dev/null; then break; fi
             if grep -qE '^(Error|Exception|Unhandled exception)|Error launching application|No supported devices|Could not build' "$LOG" 2>/dev/null; then break; fi
             sleep 3
         done
@@ -32,12 +34,14 @@ case "${1:-}" in
         ;;
     stop)
         PID_FILE="$2"
-        [ -f "$PID_FILE" ] || exit 0
-        pid=$(cat "$PID_FILE")
-        kill "$pid" 2>/dev/null
-        for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-        kill -9 "$pid" 2>/dev/null
-        rm -f "$PID_FILE"
+        for f in "$PID_FILE" "$PID_FILE.launcher"; do
+            [ -f "$f" ] || continue
+            pid=$(cat "$f")
+            kill "$pid" 2>/dev/null
+            for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+            kill -9 "$pid" 2>/dev/null
+            rm -f "$f"
+        done
         ;;
     *) echo "usage: g2-launch.sh start|stop ..." >&2; exit 2 ;;
 esac

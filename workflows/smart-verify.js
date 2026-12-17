@@ -165,7 +165,7 @@ function decide({ stat, g1, g2, skipG2, g1Pending = false, g2Pending = false }) 
 
 const blocking = v => (v && v.findings ? v.findings.filter(f => BLOCKING.includes(f.severity)).map(f => ({ ...f, gate: v.gate })) : [])
 const slim = f => ({ id: f.id, severity: f.severity, file: f.file, line: f.line, rule_ref: f.rule_ref, message: (f.message || '').slice(0, 300) })
-const event = (label, f) => exec(`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --stage verify ${Object.entries(f).filter(([, v]) => v != null).map(([k, v]) => `--${k} '${v}'`).join(' ')}`, { label: `event:${label}`, phase: 'Ops' })
+const event = (label, f) => exec(`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --stage verify ${Object.entries(f).filter(([, v]) => v != null).map(([k, v]) => `--${k} ${q(v)}`).join(' ')}`, { label: `event:${label}`, phase: 'Ops' })
 const topTier = tasks => tasks.reduce((t, x) => (RANK[x.tier] > RANK[t] ? x.tier : t), 'opus')
 const parse = s => { try { return JSON.parse(s) } catch { return null } }
 const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`
@@ -222,7 +222,7 @@ Para cada decisão ou peça do mapa que o diff toca: o código segue? Desvio é 
 
 function g1Prompt(reviewer, round, scope, contract, delta) {
   const escopo = delta
-    ? `Escopo: SÓ o que mudou desde a sua última aprovação (reentrada da rodada ${round - 1}), \`bash ${BIN}/wf-checkpoint.sh diff ${A.project_path} ${delta}\`. O diff completo do ciclo (\`... diff ${A.project_path} ${A.base_checkpoint}\`) é contexto, não escopo.`
+    ? `Escopo: SÓ o que mudou desde a última revisão do G1 (reentrada da rodada ${round - 1}), \`bash ${BIN}/wf-checkpoint.sh diff ${A.project_path} ${delta}\`. O diff completo do ciclo (\`... diff ${A.project_path} ${A.base_checkpoint}\`) é contexto, não escopo.`
     : `Escopo: o diff do ciclo, \`bash ${BIN}/wf-checkpoint.sh diff ${A.project_path} ${A.base_checkpoint}\`.`
   return `Repo: ${A.project_path}
 Você é o gate G1 (arquitetural) do ciclo, lente ${reviewer}. Ignore o formato em array JSON da sua definição: devolva pela StructuredOutput com gate="G1:${reviewer}".
