@@ -98,7 +98,7 @@ const STRUCTURAL = ['STATIC_NOT_RUN', 'G1_NOT_RUN', 'G2_NOT_RUN', 'G2_MALFORMED'
 
 // Deterministic and fail-closed: anything missing, malformed or unknown is never evidence of PASS.
 // A step left out because an earlier one rejected the tree is PENDING, not NOT_RUN: nothing broke, it waits for a fix.
-function decide({ stat, g1, g2, skipG2, g1Pending = false, g2Pending = false }) {
+function decide({ stat, g1, g2, skipG2, g1Pending = false, g2Pending = false, runtime = [] }) {
   const reasons = []
   const statOk = !!stat && VERDICTS.includes(stat.verdict) && Array.isArray(stat.findings)
   if (!statOk) reasons.push('STATIC_NOT_RUN')
@@ -111,6 +111,8 @@ function decide({ stat, g1, g2, skipG2, g1Pending = false, g2Pending = false }) 
     if (g1.some(v => v.verdict === 'inconclusive')) reasons.push('G1_INCONCLUSIVE')
     if (g1.some(v => v.verdict === 'fail')) reasons.push('G1_FAIL')
   }
+
+  if (runtime.length) reasons.push('RUNTIME_BUILD_FAIL')
 
   const counts = { total: 0, passed: 0, failed: 0, partial: 0, untestable: 0 }
   const criteriaFailed = []
@@ -140,7 +142,7 @@ function decide({ stat, g1, g2, skipG2, g1Pending = false, g2Pending = false }) 
     if (counts.total > 0 && counts.passed === 0) reasons.push('NO_POSITIVE_EVIDENCE')
   }
 
-  const blockingFindings = [...(statOk ? blocking(stat) : []), ...(g1Ok ? g1 : []).filter(Boolean).flatMap(blocking), ...(g2Verdict ? blocking(g2) : [])]
+  const blockingFindings = [...runtime, ...(statOk ? blocking(stat) : []), ...(g1Ok ? g1 : []).filter(Boolean).flatMap(blocking), ...(g2Verdict ? blocking(g2) : [])]
   if (blockingFindings.length) reasons.push('BLOCKING_FINDINGS')
 
   const uniq = [...new Set(reasons)]
@@ -196,6 +198,14 @@ async function diffScope(cp, label) {
   if (!m) return null
   const lines = s => s.split('\n').map(l => l.trim()).filter(Boolean)
   return { files: lines(m[1]), adrs: lines(m[2]), rules: lines(m[3]) }
+}
+// Cached criteria are keyed by the QA agent's wording; only one still found in the spec is carried, so an edited or
+// removed criterion is judged again instead of passing on an old run. An unreadable spec carries none.
+const norm = s => String(s).toLowerCase().replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim()
+async function specText() {
+  if (!A.spec_path) return null
+  const r = await exec(`cat ${q(A.spec_path)}`, { label: 'spec', phase: 'G2' })
+  return r.code === 0 ? norm(r.stdout) : null
 }
 async function planContract() {
   if (!A.workflow_dir) return null
@@ -267,7 +277,7 @@ Mapa da org: se existir .map/index.md em ${A.project_path} ou numa pasta acima (
 1. Leia os critérios de aceite em ${A.spec_path} e a seção "Test strategy" (ou "Estratégia de testes", em planos antigos) em ${A.plan_path}.
 ${done.length ? `   Já aprovados nesta mesma árvore em um verify anterior (não reavalie, não liste): ${done.map(c => `"${c}"`).join('; ')}.\n` : ''}2. Os testes já rodaram no degrau estático, nesta árvore, e passaram: ${list((stat && stat.evidence) || [], 'sem evidência')}. Não rode a suíte de novo; cite essa evidência no critério que ela prova. Rode só um teste específico que o critério peça e a suíte não cubra.
 ${runtimeBlock(up, down)}
-4. Para cada critério: PASS / PARTIAL / FAIL / UNTESTABLE, com evidência (arquivo:linha, teste, ou o que observou no app). PASS só com evidência executada (teste que rodou, observação no app); leitura de código sem execução é UNTESTABLE. Não alegue execução de app, device ou golden sem artefato correspondente em evidence.
+4. Para cada critério: PASS / PARTIAL / FAIL / UNTESTABLE, com evidência (arquivo:linha, teste, ou o que observou no app). Em criterion, copie o texto do critério como está na spec (só o título em negrito, quando houver). PASS só com evidência executada (teste que rodou, observação no app); leitura de código sem execução é UNTESTABLE. Não alegue execução de app, device ou golden sem artefato correspondente em evidence.
 5. Cada PARTIAL ou FAIL vira um finding major com o arquivo mais provável de conter a correção. Erro de runtime (exception, overflow, assert) é critical.
 6. verdict: fail se houver finding bloqueante; inconclusive só se nenhum critério pôde ser julgado — explique em evidence.
 Rodada ${round}.`
@@ -281,6 +291,7 @@ async function timed(role, round, fn) {
   return out
 }
 
+const repoPath = f => (f && f.startsWith(`${A.project_path}/`) ? f.slice(A.project_path.length + 1) : f || '.')
 const targetKey = t => `${t.app}|${t.platform}|${t.device}`
 const launchable = () => (A.stack.g2_launch && Array.isArray(A.stack.g2_targets) ? A.stack.g2_targets.filter(t => t && t.device) : [])
 
@@ -304,7 +315,7 @@ async function launchTarget(t, round, cache) {
   if (!cmd) cmd = await resolve()
   if (!cmd) return { ...t, status: 'env_failed', log: 'comando de launch não resolvido' }
   let res = await start(cmd, 1)
-  if (res.status !== 'up') {
+  if (res.status !== 'up' && res.status !== 'build_failed') {
     if (fromCache) cmd = (await resolve()) || cmd
     res = await start(cmd, 2)
   }
@@ -408,19 +419,28 @@ for (let round = 1; round <= MAX_ROUNDS + 1; round++) {
 
   // Steps 4-5 only on code the earlier steps accepted: a runtime pass on code about to change is wasted.
   let g2 = null
+  let runtime = []
   if (g1Clean && !A.skip_g2) {
-    const doneCriteria = Object.entries(cache.criteria).filter(([, c]) => c.status === 'PASS').map(([k]) => k)
+    const spec = await specText()
+    const doneCriteria = Object.entries(cache.criteria).filter(([k, c]) => c.status === 'PASS' && spec && spec.includes(norm(k))).map(([k]) => k)
     phase('Runtime')
     const launched = []
     for (const t of launchable()) launched.push(await launchTarget(t, round, cache))
     report.targets = launched.map(t => ({ app: t.app, platform: t.platform, device: t.device, status: t.status, log: t.log }))
     const up = launched.filter(t => t.status === 'up')
-    const down = launched.filter(t => t.status !== 'up')
+    const down = launched.filter(t => t.status !== 'up' && t.status !== 'build_failed')
+    // A target that does not compile is a code failure: it reenters the ladder and G2 waits for the fixed tree.
+    runtime = launched.filter(t => t.status === 'build_failed').map(t => ({
+      id: 'G2-BUILD-FAIL', severity: 'critical', gate: 'Runtime', file: repoPath(t.file), line: t.line || 0,
+      rule_ref: 'build', message: `${t.app} (${t.platform}) não compila: ${(t.log_tail || '').slice(-1500)}`,
+    }))
 
-    phase('G2')
-    g2 = await timed('g2', round, () => agent(qaPrompt(round, stat, doneCriteria, up, down),
-      { label: `g2:r${round}`, phase: 'G2', model: 'sonnet', agentType: A.stack.g2_agent, schema: QA }))
-    if (g2) await event(`g2:r${round}`, { role: 'g2', verdict: g2.verdict, count: blocking(g2).length })
+    if (!runtime.length) {
+      phase('G2')
+      g2 = await timed('g2', round, () => agent(qaPrompt(round, stat, doneCriteria, up, down),
+        { label: `g2:r${round}`, phase: 'G2', model: 'sonnet', agentType: A.stack.g2_agent, schema: QA }))
+      if (g2) await event(`g2:r${round}`, { role: 'g2', verdict: g2.verdict, count: blocking(g2).length })
+    }
 
     for (const t of up) await exec(`bash ${BIN}/g2-launch.sh stop ${q(t.pid_file)}`, { label: `launch-stop:${targetKey(t)}:r${round}`, phase: 'Ops' })
     // Running the app rewrites platform build files (Podfile, pbxproj); left there they read as REVISION_CHANGED.
@@ -429,9 +449,9 @@ for (let round = 1; round <= MAX_ROUNDS + 1; round++) {
         { label: `restore-build:r${round}`, phase: 'Ops' })
 
     if (g2 && Array.isArray(g2.criteria)) {
-      const fresh = new Set(g2.criteria.map(c => c && c.criterion))
+      const fresh = new Set(g2.criteria.map(c => c && norm(c.criterion)))
       for (const c of g2.criteria) if (c && c.status === 'PASS' && typeof c.evidence === 'string' && c.evidence.trim()) cache.criteria[c.criterion] = { status: 'PASS', evidence: c.evidence }
-      const carried = doneCriteria.filter(k => !fresh.has(k)).map(k => ({ criterion: k, status: 'PASS', evidence: `${cache.criteria[k].evidence} (verify anterior, mesma árvore)` }))
+      const carried = doneCriteria.filter(k => !fresh.has(norm(k))).map(k => ({ criterion: k, status: 'PASS', evidence: `${cache.criteria[k].evidence} (verify anterior, mesma árvore)` }))
       g2 = { ...g2, criteria: [...carried, ...g2.criteria] }
     }
     report.g2 = g2 ? { verdict: g2.verdict, criteria: g2.criteria, findings: g2.findings, evidence: g2.evidence } : null
@@ -441,9 +461,9 @@ for (let round = 1; round <= MAX_ROUNDS + 1; round++) {
   await writeCache(cache)
 
   const g1Ran = stat.verdict === 'pass' && !blocking(stat).length
-  const decision = decide({ stat, g1, g2, skipG2: !!A.skip_g2, g1Pending: !g1Ran, g2Pending: !g1Clean })
+  const decision = decide({ stat, g1, g2, skipG2: !!A.skip_g2, g1Pending: !g1Ran, g2Pending: !g1Clean || runtime.length > 0, runtime })
   lastDecision = decision
-  const failing = [...blocking(stat), ...g1.filter(Boolean).flatMap(blocking), ...(g2 ? blocking(g2) : [])]
+  const failing = [...runtime, ...blocking(stat), ...g1.filter(Boolean).flatMap(blocking), ...(g2 ? blocking(g2) : [])]
   if (!failing.length) return finish(decision)
   if (decision.reasons.some(r => STRUCTURAL.includes(r))) return finish(decision)
   if (round > MAX_ROUNDS) return finish(decision, { status: 'blocked', reason: 'VERIFY_ROUNDS_EXHAUSTED' })

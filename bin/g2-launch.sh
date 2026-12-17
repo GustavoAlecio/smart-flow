@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Verify step 4: starts a Flutter app detached and waits for its Dart Tooling Daemon, so the QA agent only connects.
 #   g2-launch.sh start <cwd> <pid-file> <log-file> <timeout-s> <flutter> <run-args...>
-#       -> prints {"status":"up","dtd_uri":...} (exit 0) or {"status":"env_failed","log_tail":...} (exit 1)
+#       -> prints {"status":"up","dtd_uri":...} (exit 0), {"status":"build_failed","file":...,"line":N,"log_tail":...}
+#          when the Dart compiler rejected the code (exit 1), or {"status":"env_failed","log_tail":...} (exit 1)
 #   g2-launch.sh stop <pid-file>
 # <flutter> is the binary with its prefix, e.g. "fvm flutter"; <run-args> are what follows `run` (-d, --flavor, -t).
 set -uo pipefail
@@ -29,6 +30,15 @@ case "${1:-}" in
             sleep 3
         done
         "$0" stop "$PID_FILE" >/dev/null 2>&1
+        # A compile error is the code's fault, not the device's: the caller reenters the ladder with it.
+        loc=$(grep -Eo '^[^:]+\.dart:[0-9]+:[0-9]+: Error' "$LOG" 2>/dev/null | head -1)
+        if [ -n "$loc" ]; then
+            f=${loc%%:*}; rest=${loc#*:}; ln=${rest%%:*}
+            case "$f" in /*) ;; *) f="$CWD/$f" ;; esac
+            printf '{"status":"build_failed","file":%s,"line":%s,"log":"%s","log_tail":%s}\n' \
+                "$(printf '%s' "$f" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')" "$ln" "$LOG" "$(json_tail "$LOG")"
+            exit 1
+        fi
         printf '{"status":"env_failed","log":"%s","log_tail":%s}\n' "$LOG" "$(json_tail "$LOG")"
         exit 1
         ;;
