@@ -1702,6 +1702,33 @@ for want in 'id="n-n1"' 'id="n-n2"' 'id="c-1"' 'id="c-2"' 'id="r-R1"' '<strong>U
 done
 case "$P" in *'id="c-3"'*|*'<script>'*) fail "plan-review-page: criteria past the section or unescaped markup" ;; esac
 
+echo "- release: version from conventional commits, CHANGELOG section, notes, nothing to ship"
+T=$(tmp); git -C "$T" init -q
+c() { git -C "$T" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "$1" ${2:+-m "$2"}; }
+rel() { python3 "$BIN/release.py" "$@" --repo "$T"; }
+c "docs: readme"
+[ "$(rel next)" = "{}" ] || fail "release: docs alone ships nothing"
+c "feat(gates): first"; c "fix: a bug"; git -C "$T" tag v0
+rel next | python3 -c "import json,sys; r=json.load(sys.stdin); assert (r['version'], r['bump'], r['last_tag']) == ('0.1.0', 'initial', None), r; n=r['notes_md']; assert '### Features\n\n- gates: first (' in n and '### Fixes\n\n- a bug (' in n, n" || fail "release: first version ignores v0 and starts at 0.1.0"
+[ "$(rel prepare --date 2026-12-17)" = 0.1.0 ] || fail "release: prepare prints the version"
+[ "$(cat "$T/VERSION")" = 0.1.0 ] && head -3 "$T/CHANGELOG.md" | grep -qx "## v0.1.0 (2026-12-17)" || fail "release: VERSION and CHANGELOG head"
+c "chore(release): v0.1.0"; git -C "$T" tag v0.1.0
+[ "$(rel next)" = "{}" ] || fail "release: nothing after the release commit"
+c "fix(verify): x"
+rel next | python3 -c "import json,sys; r=json.load(sys.stdin); assert (r['version'], r['bump']) == ('0.1.1', 'patch'), r" || fail "release: fix bumps patch"
+c "feat: y"
+rel next | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['version'] == '0.2.0', r" || fail "release: feat bumps minor"
+c "refactor: z" "BREAKING CHANGE: gone"
+rel next | python3 -c "import json,sys; r=json.load(sys.stdin); assert (r['version'], r['bump']) == ('0.2.0', 'minor'), r; assert '### Breaking changes\n\n- z (' in r['notes_md'], r" || fail "release: breaking below 1.0 bumps minor"
+rel prepare --date 2026-12-18 >/dev/null
+grep -n "^## v" "$T/CHANGELOG.md" | tr '\n' ' ' | grep -q "3:## v0.2.0 (2026-12-18).*## v0.1.0 (2026-12-17)" || fail "release: new section goes on top: $(grep -n '^## v' "$T/CHANGELOG.md")"
+rel notes --version 0.1.0 | grep -q "first" && ! rel notes --version 0.1.0 | grep -q "gone" || fail "release: notes return only that version's section"
+git -C "$T" tag v1.4.2; c "feat!: big"
+rel next | python3 -c "import json,sys; r=json.load(sys.stdin); assert (r['version'], r['bump']) == ('2.0.0', 'major'), r" || fail "release: breaking from 1.x bumps major"
+rel notes --version 9.9.9 2>/dev/null && fail "release: notes of an unknown version must fail"
+c "Merge branch x"; c "wip sem prefixo"
+rel next | python3 -c "import json,sys; r=json.load(sys.stdin); assert 'wip' not in r['notes_md'] and 'Merge' not in r['notes_md'], r" || fail "release: non-conventional subjects stay out"
+
 echo "- stacks: .env files are ignored and never tracked"
 REPO_ROOT="$(cd "$BIN/.." && pwd)"
 [ -z "$(git -C "$REPO_ROOT" ls-files stacks/ | grep '\.env$' || true)" ] || fail "stacks/*.env tracked"
