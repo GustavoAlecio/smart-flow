@@ -1,11 +1,11 @@
 ---
 id: 0001
 title: Only the pr gate asks; spec, plan and tasks pass on their own and the critic runs once
-status: accepted
+status: superseded
 date: 2026-12-11
 affects: ["bin/wf-report.py", "agents/gate-critic.md", "skills/challenge-spec/SKILL.md", "skills/plan/SKILL.md", "skills/tasks/SKILL.md", "tests/bin.test.sh"]
 supersedes: []
-superseded_by: []
+superseded_by: ["0031"]
 tags: [workflow, gates]
 ---
 

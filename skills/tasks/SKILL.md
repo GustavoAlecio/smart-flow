@@ -76,7 +76,7 @@ python3 ~/.claude/smart-flow/bin/wf-report.py stage-end tasks --workflow-dir "$W
 
 ## 4. Gate `tasks`
 
-The gate passes on its own: the brief records the split and asks nothing (ADR 0001).
+The gate passes on its own: the brief records the split and asks nothing (ADR 0031).
 
 Write with **Write** to `$WF_DIR/.gate-tasks.json`:
 

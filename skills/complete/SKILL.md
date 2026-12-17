@@ -66,7 +66,7 @@ With G2 runtime evidence, write a markdown summary of it to `$WF_DIR/.real-data.
 
 ## 7. Gate `pr`
 
-The one gate a person decides (ADR 0001). It asks only the points of the diff the user may want changed, never the whole PR, and never reads `gates.json` or `report.json`: the script decides.
+The gate a person decides on code (ADR 0031). It asks only the points of the diff the user may want changed, never the whole PR, and never reads `gates.json` or `report.json`: the script decides.
 
 Show in 3 to 5 lines what the PR will hold (feature, tasks, proposed ADRs). With `human_override`, the PR body says the cycle was **not** verified, with the reason and the accepted risks. A repo without `remote.origin` has nowhere to open a PR: skip this gate and say so.
 

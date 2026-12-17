@@ -31,7 +31,9 @@ kind and id match. Neither reads anything the caller has to know about current.j
 
 `gate` prints `ask` or `skip` from the stage's brief (the stop table), never from the autopilot
 flag. Required gates are pr and the names in ~/.claude/workflow/gates.json
-{"required": [...]} (missing, invalid or empty: pr only). spec, plan and tasks pass on their own:
+{"required": [...]} (missing, invalid or empty: pr only). The plan gate also follows
+"plan_review" there: "always" (the default) asks on every cycle, "structural" asks only when the
+plan's brief says `"structural": true`, "info" never adds it (the review page is informative). spec, plan and tasks pass on their own:
 their authors write a brief with no questions, so the block is open with nothing pending. No block, an `open` block with a
 question unanswered, `revising` and `rejected` ask; `approved` and `passed` skip untouched; an
 `open` block with nothing pending asks when required, otherwise skips and is written `passed`
@@ -448,6 +450,21 @@ def required_gates(workflow_root: Path) -> set:
     return set(DEFAULT_REQUIRED) | set(required)
 
 
+PLAN_REVIEW_MODES = ("always", "structural", "info")
+
+
+def plan_review_mode(workflow_root: Path) -> str:
+    try:
+        mode = json.loads((workflow_root / "gates.json").read_text(encoding="utf-8")).get("plan_review")
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        mode = None
+    return mode if mode in PLAN_REVIEW_MODES else "always"
+
+
+def plan_required(mode: str, block) -> bool:
+    return mode == "always" or (mode == "structural" and isinstance(block, dict) and block.get("structural") is True)
+
+
 def cmd_qa(report, qa):
     report["qa"] = qa
 
@@ -505,6 +522,8 @@ def cmd_gate(a) -> str:
         report = json.loads((wf / "report.json").read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError):
         return "ask"
+    if a.name == "plan" and plan_required(plan_review_mode(Path.home() / ".claude" / "workflow"), gate_block(report, cycle, "plan")):
+        required = required | {"plan"}
     verdict, write = decide(a.name, gate_block(report, cycle, a.name), required)
     if not write:
         return verdict
@@ -826,6 +845,12 @@ def validate_brief(payload, gate=None):
     for i, c in enumerate(changes):
         check_text(f"changes[{i}]", c, CAPS["change"])
 
+    if "structural" in p:
+        if gate != "plan":
+            raise InputError("structural: só vale no gate plan")
+        if not isinstance(p["structural"], bool):
+            raise InputError(f"structural: {excerpt(p['structural'])}; precisa ser true ou false")
+
     if "map" in p:
         if gate in ("spec", "tasks"):
             raise InputError("map: só vale no gate plan")
@@ -881,6 +906,8 @@ def round1_block(gate: str, payload: dict, candidates, refs=None) -> dict:
     }
     if "map" in payload:
         block["map"] = payload["map"]
+    if "structural" in payload:
+        block["structural"] = payload["structural"]
     if refs:
         block.update(refs)
     return block
