@@ -66,11 +66,11 @@ test('AC-05: skip_g2 is QA_SKIPPED and never spawns QA', async () => {
   assert.ok(!calls.some(c => c.startsWith('g2')))
 })
 
-test('AC-06: G2 inconclusive (after the opus retry), absent or malformed is not verified', async () => {
+test('AC-06: G2 inconclusive, absent or malformed is not verified, and inconclusive is not retried on a bigger model', async () => {
   const inc = await run({ qa: g2('inconclusive', [ok()]) })
   assert.equal(inc.r.status, 'unverified')
   assert.equal(inc.r.decision.reason_code, 'G2_INCONCLUSIVE')
-  assert.deepEqual(inc.calls.filter(c => c.startsWith('g2')), ['g2:r1', 'g2:r1:opus'])
+  assert.deepEqual(inc.calls.filter(c => c.startsWith('g2')), ['g2:r1'])
 
   const absent = await run({ qa: null })
   assert.equal(absent.r.status, 'blocked')
@@ -123,8 +123,8 @@ test('AC-08 / AC-16: everything passing is verified with counts, gates, refs and
   assert.equal(d.reason_code, 'VERIFIED')
   assert.deepEqual(d.reasons, [])
   assert.deepEqual(d.criteria, { total: 2, passed: 2, failed: 0, partial: 0, untestable: 0 })
-  assert.deepEqual(d.gates_run, ['G1', 'G1', 'G2'])
-  assert.deepEqual(d.evidence_refs, ['flutter test test/a_test.dart'])
+  assert.deepEqual(d.gates_run, ['G0', 'G1', 'G1', 'G2'])
+  assert.deepEqual(d.evidence_refs, ['suite pass: .', 'flutter test test/a_test.dart'])
   assert.deepEqual(d.blocking_findings, [])
   assert.equal(d.human_override, false)
   assert.equal(d.repo, '/r')
@@ -152,14 +152,6 @@ test('verify computes the cycle diff scope once per round and hands it to every 
     assert.match(p, /\(já calculado, não rode o adr-index\): docs\/adr\/0001-a\.md\. Arquivos do diff: lib\/a\.dart\./)
     assert.match(p, /Rules que se aplicam ao diff \(já calculado, leia estas\): \.claude\/rules\/bloc\.md\./)
   }
-})
-
-test('verify logs the G2 event of both the sonnet run and the opus retry', async () => {
-  const cmds = {}
-  const agent = async (_p, o) => (o.label.startsWith('g1') ? pass('G1') : o.label.endsWith(':opus') ? g2('pass', [ok()]) : g2('inconclusive', [ok()]))
-  await verify({ args: args({}), agent, exec: execVia(agent, cmds) })
-  assert.match(cmds['event:g2:r1'], /--role 'g2' --verdict 'inconclusive' --count '0'$/)
-  assert.match(cmds['event:g2:r1:opus'], /--role 'g2' --verdict 'pass' --count '0' --note 'opus'$/)
 })
 
 test('verify reverts only the stack build paths after G2, against the revision it judges', async () => {

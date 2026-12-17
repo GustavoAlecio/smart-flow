@@ -108,12 +108,12 @@ python3 ~/.claude/smart-flow/bin/wf-report.py stage-end plan --workflow-dir "$WF
 
 ## 7. Gate `plan`
 
-The gate passes on its own: the brief records the design and asks nothing (ADR 0001). Its map is what `/complete` later compares the built code against.
+The brief records the design and asks nothing on its own. Whether the user reviews it is `plan_review` in `~/.claude/workflow/gates.json` (ADR 0031): `always` by default, `structural` only for a structural plan, `info` never. The approved map and decisions are the contract G1 checks in `/verify`, and what `/complete` compares the built code against.
 
 Write with **Write** to `$WF_DIR/.gate-plan.json`:
 
 ```json
-{"summary": "<the design in 1 or 2 sentences>", "artifact": "plan.md",
+{"summary": "<the design in 1 or 2 sentences>", "artifact": "plan.md", "structural": false,
  "risks": [{"id": "R1", "text": "<risk and mitigation, one sentence>", "source": "author"}],
  "map": {"summary": "<the design in one sentence>",
   "nodes": [{"id": "n1", "label": "<piece>", "state": "new", "note": "<its role>", "paths": ["bin/x.py"]}],
@@ -124,6 +124,7 @@ Write with **Write** to `$WF_DIR/.gate-plan.json`:
 ```
 
 - Up to 3 risks. No `questions`: each choice the plan makes on its own is a decision (section 3).
+- `structural` is `true` when "Contract changes" or "Breaking changes" has a row, or the plan adds a module, package, service, external dependency, storage or infrastructure piece; otherwise `false`.
 - `map` only when "Impacted files" has a row, built from the current `plan.md`. Up to 8 `nodes`, one per piece of the design in product language, not one per file. `state` is `new`, `changed` or `existing`; `new` and `changed` carry 1 to 6 `paths`, globs relative to the repo root that match that piece's files in the table (`*` stops at `/`, `**` crosses it, `x/` is the folder; no `./`, `..` or `\`). Ids are unique and never start with `unplanned:`. Labels up to 32 characters and never a path, class or file name (`brief` refuses a `/`), notes up to 80, edge labels up to 60, globs up to 120.
 - `approaches`: the chosen one plus up to two dropped from "Decisions", exactly one `chosen`; `gains` and `costs` up to 3 each. `ignore` lists tests, fixtures and generated files that are no piece.
 
@@ -143,10 +144,19 @@ Any other second refusal: go on without a block and say "summary unavailable".
 python3 ~/.claude/smart-flow/bin/wf-report.py gate plan --workflow-dir "$WF_DIR"
 ```
 
-- `skip`: print the summary in 3 to 5 lines and `Gate plan: passed`, set `status` to `"plan_approved"` in `current.json` and run `/tasks`.
-- `ask` (the user listed `plan` in `~/.claude/workflow/gates.json`, or there is no block): print the `text_md` of `python3 ~/.claude/smart-flow/bin/wf-report.py show plan --workflow-dir "$WF_DIR"` and ask one `AskUserQuestion`, "Plan approved for tasks?":
-  - **Approve (Recommended)**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --approve`, set `status` to `"plan_approved"` and run `/tasks`.
-  - **Adjust**: the user writes the change in Other. Write it to `$WF_DIR/.gate-answer.md`, run `wf-report.py answer plan --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"`, apply it to `plan.md`, rebuild the brief file from it with `"changes": ["<what changed>"]` and run `brief` and `gate` again. When `brief` refuses with `rodadas esgotadas`, ask "Approve as is" or "Abort".
-  - **Reject**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --reject`, run `stage-end plan --status blocked` with the same `--summary-file` and stop.
+The review page is the same in both branches; only its status changes. Build it and publish it as an artifact: the first time with the `publish_files` tool of the artifacts server (title `Arquitetura: <feature>`, icon `map`), afterwards as a republish of the slug saved in `$WF_DIR/.plan-review.json` (`{"slug": ..., "version": ...}`, rewritten after every publish). Without the artifacts server, skip publishing and say "review page unavailable"; the `ask` branch then runs in chat on the `show plan` text.
 
-  Each answer is also a decision: Write it to `$WF_DIR/.decision.md` and run `python3 ~/.claude/smart-flow/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`.
+```bash
+python3 ~/.claude/smart-flow/bin/plan-review-page.py --workflow-dir "$WF_DIR" --out "$WF_DIR/plan-review.html" --status <open|info>
+```
+
+- `skip`: build the page with `--status info`, publish it, print the summary in 3 to 5 lines, the link and `Gate plan: passed`, set `status` to `"plan_approved"` in `current.json` and run `/tasks`.
+- `ask`: build the page with `--status open`, publish it and give the link with one line: comment on any piece, approach, criterion or risk on the page, or ask here. Then review it with the user, as many turns as they want:
+  - Read the page's comments with the artifacts server's comment tools and the user's messages. Answer each one where it was made: explain the piece, the trade-off and the code it touches (read the code, never answer from memory), and say plainly when you disagree.
+  - When a comment changes the design or a criterion, apply it to `plan.md` (to `spec.md` for a criterion, then note it in the plan's "Decisions"), rebuild the brief file with `"changes": ["<what changed>"]`, run `brief` again and republish the page. When `brief` refuses with `rodadas esgotadas`, stop changing and go to the question below.
+  - When the user signals they are done, or has nothing left open, ask one `AskUserQuestion`, "Plan approved for tasks?":
+    - **Approve (Recommended)**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --approve`, rebuild the page with `--status approved` and republish it, set `status` to `"plan_approved"` and run `/tasks`.
+    - **Keep reviewing**: back to the comments.
+    - **Reject**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --reject`, run `stage-end plan --status blocked` with the same `--summary-file` and stop.
+
+  Each change agreed in the review and the final answer are decisions: Write each to `$WF_DIR/.decision.md` and run `python3 ~/.claude/smart-flow/bin/wf-report.py decision plan --workflow-dir "$WF_DIR" --by user --text-file "$WF_DIR/.decision.md" || true`. Resolve each comment once it is answered or applied.

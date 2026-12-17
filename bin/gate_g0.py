@@ -3,6 +3,7 @@
 G0 — deterministic gate (format, codegen, analyze, task tests). No LLM judgment.
 
   gate_g0.py --repo R --stack flutter --checkpoint TREE [--tests a,b] [--run-dir D --task T --attempt N --tier X]
+             [--no-fix] [--suite]
 
 Prints a verdict JSON (same shape the LLM gates return) plus `snapshot`: the tree after autofix,
 which becomes the next task's checkpoint when this attempt passes.
@@ -170,6 +171,9 @@ def main():
     ap.add_argument("--attempt")
     ap.add_argument("--tier")
     ap.add_argument("--profile")
+    # verify judges a fixed revision: it must not rewrite the tree, and it runs whole packages, not only mapped tests.
+    ap.add_argument("--no-fix", action="store_true", help="skip autofix and codegen")
+    ap.add_argument("--suite", action="store_true", help="also run the test suite of every package with changed source")
     a = ap.parse_args()
 
     repo = Path(a.repo).resolve()
@@ -190,11 +194,11 @@ def main():
     evidence.append(f"changed: {len(changed)} path(s), {len(src)} source file(s)")
 
     if src:
-        for cmd in prof.get("autofix", []):
+        for cmd in [] if a.no_fix else prof.get("autofix", []):
             for root, files in group(src, repo, markers).items():
                 sh(expand(cmd, files, prefix), root)
 
-        cg = prof.get("codegen")
+        cg = None if a.no_fix else prof.get("codegen")
         if cg:
             rx = re.compile(cg["when_regex"], re.M)
             needs = [p for p in src if rx.search((repo / p).read_text(errors="ignore"))]
@@ -247,8 +251,11 @@ def main():
                 runs.append((tag_files, tc["cmd"][:i] + tagged["args"] + tc["cmd"][i:]))
     else:
         runs.append((present, tc["cmd"]))
+    suite_roots = sorted(group(src, repo, markers)) if a.suite else []
     for run_files, run_cmd in runs:
         for root, files in group(run_files, repo, markers).items():
+            if root in suite_roots:
+                continue
             rc, out, err = sh(expand(run_cmd, files, prefix), root, env=env)
             tries = 0
             while rc != 0 and tries < tc.get("flaky_retries", 0):
@@ -262,8 +269,23 @@ def main():
                                      "line": 0, "rule_ref": "test_failure", "message": (out + err)[-TAIL:]})
             else:
                 evidence.append(f"tests pass: {', '.join(files)}")
+    suite_cmd = ["./..." if c == "{pkgs}" else c for c in tc["cmd"]]
+    for root in suite_roots:
+        rel = str(root.relative_to(repo)) or "."
+        rc, out, err = sh(expand(suite_cmd, [], prefix), root, env=env)
+        tries = 0
+        while rc != 0 and tries < tc.get("flaky_retries", 0):
+            tries += 1
+            rc, out, err = sh(expand(suite_cmd, [], prefix), root, env=env)
+            if rc == 0:
+                evidence.append(f"FLAKY: suite of {rel} passed on retry {tries}")
+        if rc != 0:
+            findings.append({"id": "G0-SUITE-FAIL", "severity": "major", "file": rel, "line": 0,
+                             "rule_ref": "test_failure", "message": (out + err)[-TAIL:]})
+        else:
+            evidence.append(f"suite pass: {rel}")
 
-    verdict = "fail" if any(f["severity"] in BLOCKING for f in findings) else "pass"
+    verdict ="fail" if any(f["severity"] in BLOCKING for f in findings) else "pass"
     snapshot = checkpoint("create", str(repo)).strip()
     if a.run_dir and a.task:
         ref = Path(a.run_dir) / "checkpoints" / f"{a.task}.tree"

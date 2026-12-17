@@ -1352,7 +1352,7 @@ owner_of() { case $1 in spec) echo challenge ;; pr) echo complete ;; *) echo "$1
 table() {
   case $1 in
     approved|passed) echo skip ;;
-    open-clear) case $2 in pr) echo ask ;; *) echo skip ;; esac ;;
+    open-clear) case $2 in pr|plan) echo ask ;; *) echo skip ;; esac ;;
     *) echo ask ;;
   esac
 }
@@ -1378,12 +1378,31 @@ gates_clear() {
   for g in spec plan tasks pr; do cp "$GT/open-clear.json" "$GW/report.json"; got="$got$g=$(gate "$g") "; done
   [ "$got" = "$want" ] || fail "gate: want '$want', got '$got' ($2)"
 }
-printf '{"required":["plan"]}' > "$GATE_HOME/.claude/workflow/gates.json"
-gates_clear "spec=skip plan=ask tasks=skip pr=ask " "gates.json adds plan to pr"
-for bad in '{"required":[]}' '{not json' '[]' '{"required":"plan"}' '{"required":[1]}' '{}'; do
+printf '{"required":["tasks"],"plan_review":"info"}' > "$GATE_HOME/.claude/workflow/gates.json"
+gates_clear "spec=skip plan=skip tasks=ask pr=ask " "gates.json adds tasks to pr; plan_review info leaves plan alone"
+printf '{"required":["plan"],"plan_review":"info"}' > "$GATE_HOME/.claude/workflow/gates.json"
+gates_clear "spec=skip plan=ask tasks=skip pr=ask " "required plan wins over plan_review info"
+for bad in '{"required":[]}' '{not json' '[]' '{"required":"plan"}' '{"required":[1]}' '{}' '{"plan_review":"sometimes"}'; do
   printf '%s' "$bad" > "$GATE_HOME/.claude/workflow/gates.json"
-  gates_clear "spec=skip plan=skip tasks=skip pr=ask " "empty or invalid gates.json: $bad"
+  gates_clear "spec=skip plan=ask tasks=skip pr=ask " "empty or invalid gates.json, plan_review defaults to always: $bad"
 done
+echo "- wf-report: plan_review structural asks only for a plan brief marked structural"
+printf '{"plan_review":"structural"}' > "$GATE_HOME/.claude/workflow/gates.json"
+gates_clear "spec=skip plan=skip tasks=skip pr=ask " "plan_review structural, plan not structural"
+python3 - "$GT" <<'PY'
+import json, sys
+r = json.load(open(f"{sys.argv[1]}/open-clear.json"))
+[s for s in r["stages"] if s["stage"] == "plan"][0]["gate"]["structural"] = True
+json.dump(r, open(f"{sys.argv[1]}/open-clear-structural.json", "w"))
+PY
+cp "$GT/open-clear-structural.json" "$GW/report.json"
+[ "$(gate plan)" = ask ] || fail "plan_review structural, structural plan: want ask"
+printf '{"summary": "S.", "artifact": "plan.md", "structural": "yes"}' > "$GT/bad-structural.json"
+HOME="$GATE_HOME" python3 "$BIN/wf-report.py" brief plan --workflow-dir "$GW" --file "$GT/bad-structural.json" 2>"$GT/err" && fail "brief accepts a non-boolean structural"
+grep -q "structural: yes; precisa ser true ou false" "$GT/err" || fail "brief structural message: $(cat "$GT/err")"
+printf '{"summary": "S.", "artifact": "spec.md", "structural": true}' > "$GT/spec-structural.json"
+HOME="$GATE_HOME" python3 "$BIN/wf-report.py" brief spec --workflow-dir "$GW" --file "$GT/spec-structural.json" 2>"$GT/err" && fail "brief spec accepts structural"
+grep -q "structural: só vale no gate plan" "$GT/err" || fail "brief spec structural message: $(cat "$GT/err")"
 rm "$GATE_HOME/.claude/workflow/gates.json"
 
 cp "$GT/open-clear.json" "$GW/report.json"
@@ -1400,7 +1419,9 @@ GN=$(tmp)
 printf '{"summary": "Sem decisão.", "artifact": "plan.md", "questions": []}' > "$GT/noq.json"
 wfr stage-start plan --workflow-dir "$GW"
 wfr brief plan --workflow-dir "$GW" --file "$GT/noq.json" >/dev/null
-[ "$(gate plan)" = skip ] && [ "$(gate_status plan)" = passed ] || fail "plan without questions passes"
+[ "$(gate plan)" = ask ] && [ "$(gate_status plan)" = open ] || fail "plan without questions asks under the default plan_review always"
+printf '{"plan_review":"info"}' > "$GATE_HOME/.claude/workflow/gates.json"
+[ "$(gate plan)" = skip ] && [ "$(gate_status plan)" = passed ] || fail "plan without questions passes under plan_review info"
 [[ "$(gate_decided plan)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "gate that writes passed stamps decided_at (got $(gate_decided plan))"
 python3 -c "
 import json,sys; r=json.load(open(sys.argv[1])); g=[s for s in r['stages'] if s['stage']=='plan'][0]['gate']
@@ -1413,6 +1434,7 @@ g['status']='open'; json.dump(r,open(sys.argv[1],'w'),indent=2)" "$GW/report.jso
 wfr stage-start plan --workflow-dir "$GW"
 [ "$(gate plan)" = ask ] || fail "stage-start plan after passed drops the block and the gate asks"
 
+rm "$GATE_HOME/.claude/workflow/gates.json"
 got=0; HOME="$GATE_HOME" python3 "$BIN/wf-report.py" gate plan >/dev/null 2>&1 || got=$?; [ "$got" = 2 ] || fail "gate without --workflow-dir: expected exit 2, got $got"
 got=0; gate deploy >/dev/null 2>&1 || got=$?; [ "$got" = 2 ] || fail "gate deploy: expected exit 2, got $got"
 got=0; HOME="$GATE_HOME" python3 "$BIN/wf-report.py" gate --workflow-dir "$GW" >/dev/null 2>&1 || got=$?; [ "$got" = 2 ] || fail "gate without name: expected exit 2, got $got"
@@ -1592,6 +1614,78 @@ assert [(g["id"], g["severity"], g["file"], g["line"]) for g in got] == [
 assert m.parse_golangci_json("garbage", root, root, {}) == []
 PY
 
+echo "- gate_g0: --no-fix leaves the tree alone, --suite runs whole packages and skips mapped tests they cover"
+T=$(tmp); git -C "$T" init -q; mkdir -p "$T/pkg" "$T/other"
+touch "$T/pkg/mark" "$T/other/mark" "$T/pkg/p_test.x" "$T/other/o_test.x"
+git -C "$T" add .; git -C "$T" -c user.email=t@t -c user.name=t commit -qm init
+CP=$("$BIN/wf-checkpoint.sh" create "$T")
+echo changed > "$T/pkg/a.x"
+cat > "$T/profile.json" <<'JSON'
+{"detect": ["mark"], "source_ext": [".x"], "generated_suffixes": [],
+ "autofix": [["sh", "-c", "touch ../fixed"]],
+ "codegen": {"when_regex": ".", "cmd": ["sh", "-c", "touch ../codegen"]},
+ "analyze": {"cmd": ["true"], "parser": "dart_machine", "severity_map": {}},
+ "test": {"cmd": ["sh", "-c", "echo \"$(basename \"$PWD\"):$*\" >> ../calls.log", "t", "{files}"]}}
+JSON
+OUT=$(HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack fake --checkpoint "$CP" --tests pkg/p_test.x,other/o_test.x --profile "$T/profile.json" --no-fix --suite)
+[ ! -e "$T/fixed" ] && [ ! -e "$T/codegen" ] || fail "gate_g0 --no-fix ran autofix or codegen"
+[ "$(sort "$T/calls.log" | tr '\n' ' ')" = "other:o_test.x pkg: " ] || fail "gate_g0 --suite runs: $(cat "$T/calls.log")"
+echo "$OUT" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['verdict']=='pass', r; assert 'suite pass: pkg' in r['evidence'], r['evidence']" || fail "gate_g0 --suite verdict"
+cat > "$T/profile.json" <<'JSON'
+{"detect": ["mark"], "source_ext": [".x"], "generated_suffixes": [],
+ "analyze": {"cmd": ["true"], "parser": "dart_machine", "severity_map": {}},
+ "test": {"cmd": ["sh", "-c", "exit 1", "t", "{files}"]}}
+JSON
+HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack fake --checkpoint "$CP" --profile "$T/profile.json" --no-fix --suite \
+  | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['verdict']=='fail'; assert [(f['id'], f['file']) for f in r['findings']] == [('G0-SUITE-FAIL', 'pkg')], r['findings']" || fail "gate_g0 suite failure"
+
+echo "- g2-launch: an app that never prints a DTD address is an environment failure, and stop is idempotent"
+T=$(tmp)
+cat > "$T/flutter" <<'SH'
+#!/usr/bin/env bash
+echo "Error launching application on dev1."
+sleep 30
+SH
+chmod +x "$T/flutter"
+OUT=$(bash "$BIN/g2-launch.sh" start "$T" "$T/app.pid" "$T/app.log" 20 "$T/flutter" -d dev1) && fail "g2-launch: failed launch exited 0"
+echo "$OUT" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['status']=='env_failed' and 'Error launching' in r['log_tail'], r" || fail "g2-launch env_failed: $OUT"
+bash "$BIN/g2-launch.sh" stop "$T/app.pid" || fail "g2-launch stop without a pid file"
+cat > "$T/flutter" <<'SH'
+#!/usr/bin/env bash
+for a in "$@"; do [ "$prev" = --pid-file ] && echo $$ > "$a"; prev=$a; done
+echo "The Dart Tooling Daemon is available at: ws://127.0.0.1:9100/abc="
+sleep 30
+SH
+OUT=$(bash "$BIN/g2-launch.sh" start "$T" "$T/app.pid" "$T/app.log" 20 "$T/flutter" -d dev1) || fail "g2-launch up: $OUT"
+echo "$OUT" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['dtd_uri']=='ws://127.0.0.1:9100/abc=', r" || fail "g2-launch dtd: $OUT"
+bash "$BIN/g2-launch.sh" stop "$T/app.pid"
+[ ! -e "$T/app.pid" ] || fail "g2-launch stop leaves the pid file"
+
+echo "- plan-contract: map and decisions from the plan gate, {} without a report"
+W=$(tmp)
+[ "$(python3 "$BIN/plan-contract.py" --workflow-dir "$W")" = "{}" ] || fail "plan-contract without report"
+printf '{"stages":[{"stage":"plan","decisions":[{"text_md":"usar X\\n"}],"gate":{"map":{"summary":"s","nodes":[]}}}]}' > "$W/report.json"
+python3 "$BIN/plan-contract.py" --workflow-dir "$W" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r=={'map':{'summary':'s','nodes':[]},'decisions':['usar X']}, r" || fail "plan-contract"
+
+echo "- plan-review-page: anchors per piece and criterion, escaped text, status"
+W=$(tmp)
+printf '{"feature":"Feat <x>"}' > "$W/current.json"
+cat > "$W/report.json" <<'JSON'
+{"stages":[{"stage":"plan","decisions":[{"text_md":"Usar fila"}],"gate":{"summary":"S.","structural":true,
+ "risks":[{"id":"R1","text":"risco <b>","source":"author"}],
+ "map":{"summary":"M","nodes":[{"id":"n1","label":"Fila","state":"new","note":"<script>","paths":["a/b.dart"]},
+  {"id":"n2","label":"API","state":"existing","note":"n"}],"edges":[{"from":"n1","to":"n2","label":"envia"}],
+  "approaches":[{"id":"a1","label":"Com fila","text":"t","chosen":true},{"id":"a2","label":"Sem fila","text":"t2"}]}}}]}
+JSON
+printf '# S\n\n## Acceptance criteria\n- [ ] **Um.** primeiro\n  continua\n- [x] Dois\n\n## Out of scope\n- nada\n' > "$W/spec.md"
+printf '# P\n\n## Decisions\n- Decisão do plano\n' > "$W/plan.md"
+python3 "$BIN/plan-review-page.py" --workflow-dir "$W" --out "$W/p.html" --status info >/dev/null || fail "plan-review-page exit"
+P=$(cat "$W/p.html")
+for want in 'id="n-n1"' 'id="n-n2"' 'id="c-1"' 'id="c-2"' 'id="r-R1"' '<strong>Um.</strong> primeiro continua' 'Plano informativo · ciclo estrutural' 'Decisão do plano' 'Usar fila' '&lt;script&gt;' 'Feat &lt;x&gt;' 'API<span>envia</span>'; do
+  case "$P" in *"$want"*) ;; *) fail "plan-review-page missing: $want" ;; esac
+done
+case "$P" in *'id="c-3"'*|*'<script>'*) fail "plan-review-page: criteria past the section or unescaped markup" ;; esac
+
 echo "- stacks: .env files are ignored and never tracked"
 REPO_ROOT="$(cd "$BIN/.." && pwd)"
 [ -z "$(git -C "$REPO_ROOT" ls-files stacks/ | grep '\.env$' || true)" ] || fail "stacks/*.env tracked"
@@ -1653,6 +1747,10 @@ if [ -f "$PRIV_FILE" ]; then
 fi
 
 echo "- skills: spec, plan and tasks pass their gate on their own; pr asks the brief's decisions"
+P="$SKILLS/plan/SKILL.md"
+for pat in 'plan_review' 'plan-review-page.py --workflow-dir "$WF_DIR"' '--status info' '--status open' '--status approved' '.plan-review.json' 'review page unavailable' '"structural": false'; do
+  grep -qF -- "$pat" "$P" || fail "plan: interactive review missing '$pat'"
+done
 for pair in challenge-spec:spec plan:plan tasks:tasks; do
   s=${pair%%:*}; g=${pair#*:}; f="$SKILLS/$s/SKILL.md"; prev=0
   st=$s; [ "$s" = challenge-spec ] && st=challenge
@@ -1665,7 +1763,8 @@ for pair in challenge-spec:spec plan:plan tasks:tasks; do
   ! grep -q 'gate-critic\|candidates' "$f" || fail "$s: the critic only runs at the pr gate"
   ! grep -q '"questions"' "$f" || fail "$s: an automatic gate writes no questions"
   [ "$(grep -c 'Approve (Recommended)' "$f")" = "1" ] || fail "$s: the approval question must appear once"
-  for pat in "Gate $g: passed" 'summary unavailable' 'rodadas esgotadas' '**Adjust**' '**Reject**' 'gates.json' \
+  adjust='**Adjust**'; [ "$g" = plan ] && adjust='**Keep reviewing**'
+  for pat in "Gate $g: passed" 'summary unavailable' 'rodadas esgotadas' "$adjust" '**Reject**' 'gates.json' \
              "wf-report.py decision $st --workflow-dir \"\$WF_DIR\" --by user"; do
     grep -qF -- "$pat" "$f" || fail "$s: missing '$pat'"
   done
