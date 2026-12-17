@@ -1693,14 +1693,15 @@ cat > "$W/report.json" <<'JSON'
   {"id":"n2","label":"API","state":"existing","note":"n"}],"edges":[{"from":"n1","to":"n2","label":"envia"}],
   "approaches":[{"id":"a1","label":"Com fila","text":"t","chosen":true},{"id":"a2","label":"Sem fila","text":"t2"}]}}}]}
 JSON
-printf '# S\n\n## Acceptance criteria\n- [ ] **Um.** primeiro\n  continua\n### iOS\n- [x] Dois\n\n## Out of scope\n- nada\n' > "$W/spec.md"
+printf '# S\n\n## Acceptance criteria\n- [ ] **Um.** primeiro\n  continua\n### iOS\n- [x] Dois usa a API\n\n## Out of scope\n- nada\n' > "$W/spec.md"
 printf '# P\n\n## Decisions\n- Decisão do plano\n' > "$W/plan.md"
 python3 "$BIN/plan-review-page.py" --workflow-dir "$W" --out "$W/p.html" --status info >/dev/null || fail "plan-review-page exit"
 P=$(cat "$W/p.html")
-for want in 'id="n-n1"' 'id="n-n2"' 'id="c-1"' 'id="c-2"' 'id="r-R1"' '<strong>Um.</strong> primeiro continua' 'Plano informativo · ciclo estrutural' 'Decisão do plano' 'Usar fila' '&lt;script&gt;' 'Feat &lt;x&gt;' 'API<span>envia</span>'; do
+for want in 'id="n-n1"' 'id="n-n2"' 'id="c-1"' 'id="c-2"' 'id="r-R1"' '<strong>Um</strong><span class="body">primeiro continua</span>' '>Informativo · ciclo estrutural<' 'Decisão do plano' 'Usar fila' '&lt;script&gt;' 'Feat &lt;x&gt;' 'entrega envia para <a href="#n-n2" data-node="n2">API</a>' '"note": "\u003cscript>"' 'id="c-2" data-nodes="n2"' 'id="c-1" data-nodes=""' 'Nenhum critério cita os arquivos desta peça'; do
   case "$P" in *"$want"*) ;; *) fail "plan-review-page missing: $want" ;; esac
 done
-case "$P" in *'id="c-3"'*|*'<script>'*) fail "plan-review-page: criteria past the section or unescaped markup" ;; esac
+[ "$(grep -o '<script' "$W/p.html" | wc -l | tr -d ' ')" = 2 ] || fail "plan-review-page: unescaped markup from the data"
+case "$P" in *'id="c-3"'*) fail "plan-review-page: criteria past the section" ;; esac
 
 echo "- release: version from conventional commits, CHANGELOG section, notes, nothing to ship"
 T=$(tmp); git -C "$T" init -q
