@@ -1,0 +1,55 @@
+# Changelog
+
+## v0.1.0 (2026-12-17)
+
+### Breaking changes
+
+- only the pr gate asks; skills and agents rewritten in English (b0d9cfd)
+
+### Features
+
+- release: version and changelog from conventional commits, without third-party actions (8a63b22)
+- workflows: verify in steps and an interactive architecture review at the plan gate (cd6d74b)
+- workflows: pre-approve stack commands, scope reviewers and log events from the workflow (d066657)
+- install as a standalone repo under ~/.claude/smart-flow (3f96929)
+- engine: run Smart Flow workflows outside the Workflow tool (535a470)
+- engine: replay eval suite for smart-implement (9faf064)
+- app: architecture map drawn on the plan and pr gates (7bc0977)
+- gates: architecture map on the plan gate and built map on the pr gate (d45118d)
+- gates: ask the open decisions instead of approving the document (a6b5b94)
+- plan: audit ToT judges and fix candidate scoring (2942a32)
+- verify: detect the G2 runtime targets per Flutter app instead of a fixed device (0324d24)
+- smart-flow: verified and completed only with evidence for the delivered tree (0f28b66)
+- tracker: per-org tracker for Azure DevOps, Jira and Linear (651d559)
+- terminal sessions in the app, /app handoff and side questions (ce686d9)
+- skills: close the cycle with QA, real data and a PR gate in /complete (1742bf2)
+- skills: gates as AskUserQuestion with Aprovar, Ajustar, Rejeitar (2d404c0)
+- smart-flow: deterministic gates and session id in the env (6d6a1ab)
+- smart-flow: cycle report written by wf-report.py (80faf68)
+- bin: routing-stats --write persists per-band stats (e5034b4)
+- skills: manual kickoff without a tracker and structured task descriptions (9791d13)
+- skills: single project-name rule from get-project.sh across skills (10ae4f6)
+- engine: headless session engine extracted from the web server (17b1eff)
+- smart-flow: findings in trace, attempt-tagged events, atomic persist (5899d8e)
+- smart-flow: model-escalation ladder with deterministic and LLM gates (98ef4b5)
+- sync with current setup — react agents, ADO flow, orcamento, updated skills (750f3d4)
+
+### Fixes
+
+- verify: anchor cached criteria to the spec and reenter on compile errors at launch (321b966)
+- verify: review findings on the verify steps and the plan review (2e40616)
+- stacks: match sdk: flutter with a trailing comment or in flow form (452612f)
+- stacks: tell flutter from dart-package by the pubspec content (372ef46)
+- tot-plan: point the planners at the plan template, not the gate (a8148c5)
+- stacks: describe the python-uv G2 runtime generically (4d04f0e)
+- runner: run built-in agents without an agent file (6fe0faa)
+- runner: read agent bodies from ~/.claude/agents (44065cb)
+- app: close behavior gaps left by the screen refactor (4dd932a)
+- routing: ignore verify runs when aggregating tier0 stats (3ae819c)
+- implement: tell the rollback agent the checkpoint diff is the failed attempt (2b15cd7)
+- complete: finish the cycle without a PR when there is no origin or /pr-open stops in auto mode (a4995a3)
+- smart-flow: session id from the environment, progressive cycle identity and Go support (2db6ff6)
+- bin: archive keeps phases.md and to-slug transliterates accents (4460ae9)
+- smart-flow: pass checkpoints by file reference, never relayed shas (bbcf6da)
+- smart-flow: skip_g2 leaves UI QA to a human (40ac0e1)
+- smart-flow: stale checkpoints and silent dev agents (a68b467)
