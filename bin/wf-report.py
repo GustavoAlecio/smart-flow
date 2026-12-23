@@ -13,7 +13,7 @@ Stage report for the smart pipeline: $WF_DIR/report.json, written only by this s
   wf-report.py reset       --workflow-dir W
   wf-report.py gate        spec|plan|tasks|pr --workflow-dir W
   wf-report.py brief      spec|plan|tasks|pr --workflow-dir W --file JSON [--candidates JSON] [--tree @FILE]
-                           [--drop-map] [--repo DIR]
+                           [--drop-map] [--repo DIR] [--ata JSON]
   wf-report.py built-map   --workflow-dir W --tree @FILE [--repo DIR]
   wf-report.py answer      spec|plan|tasks|pr --workflow-dir W
                            (--question ID (--option ID [--text-file MD] | --text-file MD) | --text-file MD
@@ -101,6 +101,12 @@ the questions, before anything is written: the task would have nothing to do but
 `stage-start` on an owner stage drops its `gate` unless it is `revising` below the round cap: the pending round
 survives the re-entry of /complete, but a block that exhausted the rounds does not stay stuck.
 
+`--ata` (gate plan only) stores the review record the moderator wrote, as `ata`: {verdict
+approve|conditions|reject, headline, questions? (up to 3, each with an optional cols/rows grid),
+risks? (up to 6, each with an optional sequence `flow`), containers? (C4 level 2), decisions (1 to 6,
+each with at least one gain and one loss), unproven?}. Refusals start with `wf-report: ata` and
+nothing is cut: over a cap the file is refused. It is never accepted inside `--file`.
+
 Free text only ever arrives through files, so nothing the user or an agent wrote is
 interpolated by a shell. Exit 2: invalid value or missing input file. Exit 3: no current.json.
 Nothing is written on either.
@@ -156,6 +162,12 @@ CAPS = {
     "map.item": 160,
     "glob": 120,
 }
+ATA_VERDICTS = ("approve", "conditions", "reject")
+ATA_DECISIONS = ("accept", "conditions", "reject")
+ATA_SEVERITIES = ("high", "medium", "proof")
+ATA_EVIDENCE = ("read", "suspected", "reproduced")
+ATA_TONES = ("ok", "bad", "flat")
+ATA_KINDS = ("person", "app", "store", "external")
 MAP_NODES_MAX = 8
 NODE_PATHS_MAX = 6
 APPROACHES_MAX = 3
@@ -662,6 +674,104 @@ def validate_map(m):
         check_glob(f"map.ignore[{j}]", g)
 
 
+def check_enum(field, v, allowed):
+    if v not in allowed:
+        raise InputError(f"{field}: {excerpt(v)} fora de {'|'.join(allowed)}")
+
+
+def check_range(field, v, low, high) -> list:
+    items = check_list(field, v)
+    if not low <= len(items) <= high:
+        raise InputError(f"{field}: {len(items)} itens, precisa de {low} a {high}")
+    return items
+
+
+def check_texts(field, v, low, high, cap):
+    for i, t in enumerate(check_range(field, v, low, high)):
+        check_text(f"{field}[{i}]", t, cap)
+
+
+def check_objs(field, v, low, high):
+    for i, item in enumerate(check_range(field, v, low, high)):
+        f = f"{field}[{i}]"
+        yield f, check_obj(f, item)
+
+
+def check_ids(field, v, low, high):
+    """Objects with a unique `id`, which the page turns into the anchor comments land on."""
+    seen = set()
+    for f, item in check_objs(field, v, low, high):
+        iid = check_text(f"{f}.id", item.get("id"), 20)
+        if iid in seen:
+            raise InputError(f"{f}.id: {excerpt(iid)} repetido")
+        seen.add(iid)
+        yield f, item
+
+
+def check_flow(field, flow):
+    check_obj(field, flow)
+    actors = check_range(f"{field}.actors", flow.get("actors"), 2, 5)
+    check_texts(f"{field}.actors", actors, 2, 5, 20)
+    for f, step in check_objs(f"{field}.steps", flow.get("steps"), 2, 8):
+        for end in ("from", "to"):
+            i = step.get(end)
+            if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(actors):
+                raise InputError(f"{f}.{end}: {excerpt(i)} não é índice de ator (0 a {len(actors) - 1})")
+        check_text(f"{f}.text", step.get("text"), 60)
+        if not isinstance(step.get("bad", False), bool):
+            raise InputError(f"{f}.bad: precisa ser booleano")
+
+
+def validate_ata(a):
+    check_obj("ata", a)
+    check_enum("ata.verdict", a.get("verdict"), ATA_VERDICTS)
+    check_text("ata.headline", a.get("headline"), 160)
+    for f, q in check_objs("ata.questions", a.get("questions", []), 0, 3):
+        check_text(f"{f}.title", q.get("title"), 160)
+        check_text(f"{f}.recommendation", q.get("recommendation"), 240)
+        if "cols" not in q and "rows" not in q:
+            continue
+        cols = check_range(f"{f}.cols", q.get("cols"), 2, 6)
+        check_texts(f"{f}.cols", cols, 2, 6, 16)
+        for rf, row in check_objs(f"{f}.rows", q.get("rows"), 1, 4):
+            check_text(f"{rf}.label", row.get("label"), 24)
+            for cf, cell in check_objs(f"{rf}.cells", row.get("cells"), len(cols), len(cols)):
+                check_text(f"{cf}.text", cell.get("text"), 16)
+                check_enum(f"{cf}.tone", cell.get("tone"), ATA_TONES)
+    for f, r in check_ids("ata.risks", a.get("risks", []), 0, 6):
+        check_enum(f"{f}.severity", r.get("severity"), ATA_SEVERITIES)
+        check_enum(f"{f}.evidence", r.get("evidence"), ATA_EVIDENCE)
+        for key, cap in (("title", 100), ("consequence", 200), ("condition", 160)):
+            check_text(f"{f}.{key}", r.get(key), cap)
+        if "flow" in r:
+            check_flow(f"{f}.flow", r["flow"])
+    if "containers" in a:
+        c = check_obj("ata.containers", a["containers"])
+        ids = []
+        for f, n in check_ids("ata.containers.nodes", c.get("nodes"), 2, 8):
+            ids.append(n["id"])
+            check_text(f"{f}.label", n.get("label"), 24)
+            check_enum(f"{f}.kind", n.get("kind"), ATA_KINDS)
+            if "note" in n:
+                check_text(f"{f}.note", n["note"], 32)
+        for f, e in check_objs("ata.containers.edges", c.get("edges", []), 0, 12):
+            for end in ("from", "to"):
+                if e.get(end) not in ids:
+                    raise InputError(f"{f}.{end}: {excerpt(e.get(end))} não é contêiner (ids: {', '.join(ids)})")
+            if "label" in e:
+                check_text(f"{f}.label", e["label"], 24)
+    for f, d in check_ids("ata.decisions", a.get("decisions"), 1, 6):
+        check_text(f"{f}.title", d.get("title"), 100)
+        check_enum(f"{f}.verdict", d.get("verdict"), ATA_DECISIONS)
+        check_texts(f"{f}.gains", d.get("gains"), 1, 3, 90)
+        check_texts(f"{f}.losses", d.get("losses"), 1, 3, 90)
+        check_text(f"{f}.why", d.get("why"), 200)
+        for key, cap in (("condition", 160), ("dropped", 240)):
+            if key in d:
+                check_text(f"{f}.{key}", d[key], cap)
+    check_texts("ata.unproven", a.get("unproven", []), 0, 5, 160)
+
+
 def left_trunc(text: str, cap: int) -> str:
     return text if len(text) <= cap else "…" + text[len(text) - cap + 1:]
 
@@ -908,6 +1018,8 @@ def round1_block(gate: str, payload: dict, candidates, refs=None) -> dict:
         block["map"] = payload["map"]
     if "structural" in payload:
         block["structural"] = payload["structural"]
+    if "ata" in payload:
+        block["ata"] = payload["ata"]
     if refs:
         block.update(refs)
     return block
@@ -1050,6 +1162,12 @@ def render(block: dict) -> dict:
     lines = [f"**Gate {block['name']}** (rodada {block['round']})", "", block["summary"]]
     if block.get("name") == "plan" and isinstance(block.get("map"), dict):
         lines += ["", "Arquitetura:"] + architecture_lines(block["map"])
+    if isinstance(block.get("ata"), dict):
+        ata = block["ata"]
+        lines += ["", "Ata:", ata["headline"]]
+        lines += [f"- Você decide: {q['title']} Recomendado: {q['recommendation']}" for q in ata.get("questions", [])]
+        lines += [f"- Risco: {r['title']}. Condição: {r['condition']}" for r in ata.get("risks", [])]
+        lines += [f"- {d['title']}: {d['condition']}" for d in ata.get("decisions", []) if d.get("condition")]
     if block.get("name") == "pr" and isinstance(block.get("map"), dict):
         m = block["map"]
         lines += ["", "Construído:", m["summary"]] + [
@@ -1357,6 +1475,7 @@ def parse_args():
     sp.add_argument("--candidates")
     sp.add_argument("--tree")
     sp.add_argument("--drop-map", action="store_true")
+    sp.add_argument("--ata")
     sp.add_argument("--repo")
     sp = sub.add_parser("built-map")
     sp.add_argument("--workflow-dir", required=True)
@@ -1456,7 +1575,14 @@ def load_inputs(a):
                 payload.pop("map", None)
         if getattr(a, "repo", None) is not None and a.name != "pr":
             raise InputError("--repo: só vale no gate pr")
+        if isinstance(payload, dict) and "ata" in payload:
+            raise InputError("ata: vem só por --ata, nunca dentro de --file")
         validate_brief(payload, a.name)
+        if getattr(a, "ata", None) is not None:
+            if a.name != "plan":
+                raise InputError("ata: --ata só vale no gate plan")
+            payload["ata"] = read_json(a.ata)
+            validate_ata(payload["ata"])
         candidates = validate_candidates(read_json(a.candidates)) if a.candidates else None
         return {"payload": payload, "candidates": candidates, "tree": read_tree(a.name, getattr(a, "tree", None))}
     if a.cmd == "built-map":
