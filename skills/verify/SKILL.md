@@ -12,7 +12,7 @@ PROJECT_NAME=$(get-project-name)
 WF_DIR="$HOME/.claude/workflow/$PROJECT_NAME"
 ```
 
-Read `current.json`, `spec.md`, `plan.md` and `tasks.md`. Pending tasks: "Run `/implement` first." No `exec.base_checkpoint`: the cycle did not go through `/implement`; stop and say so. Use the same stack profile as `/implement`.
+Read `current.json`, `spec.md`, `plan.md` and `tasks.md`. Pending tasks: "Run `/implement` first." No `exec.base_checkpoint`: the cycle did not go through `/implement`; stop and say so. Use the same stack profile as `/implement` (`stacks.py resolve` then `show`, as its step 2 says).
 
 ## 2. Prepare the run
 

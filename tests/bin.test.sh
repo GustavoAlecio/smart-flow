@@ -1627,7 +1627,7 @@ cat > "$T/profile.json" <<'JSON'
  "analyze": {"cmd": ["true"], "parser": "dart_machine", "severity_map": {}},
  "test": {"cmd": ["sh", "-c", "echo \"$(basename \"$PWD\"):$*\" >> ../calls.log", "t", "{files}"]}}
 JSON
-OUT=$(HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack fake --checkpoint "$CP" --tests pkg/p_test.x,other/o_test.x --profile "$T/profile.json" --no-fix --suite)
+OUT=$(HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --tests pkg/p_test.x,other/o_test.x --profile "$T/profile.json" --no-fix --suite)
 [ ! -e "$T/fixed" ] && [ ! -e "$T/codegen" ] || fail "gate_g0 --no-fix ran autofix or codegen"
 [ "$(sort "$T/calls.log" | tr '\n' ' ')" = "other:o_test.x pkg: " ] || fail "gate_g0 --suite runs: $(cat "$T/calls.log")"
 echo "$OUT" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['verdict']=='pass', r; assert 'suite pass: pkg' in r['evidence'], r['evidence']" || fail "gate_g0 --suite verdict"
@@ -1636,7 +1636,7 @@ cat > "$T/profile.json" <<'JSON'
  "analyze": {"cmd": ["true"], "parser": "dart_machine", "severity_map": {}},
  "test": {"cmd": ["sh", "-c", "exit 1", "t", "{files}"]}}
 JSON
-HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack fake --checkpoint "$CP" --profile "$T/profile.json" --no-fix --suite \
+HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T/profile.json" --no-fix --suite \
   | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['verdict']=='fail'; assert [(f['id'], f['file']) for f in r['findings']] == [('G0-SUITE-FAIL', 'pkg')], r['findings']" || fail "gate_g0 suite failure"
 echo '//tag' > "$T/pkg/t_test.x"; rm -f "$T/calls.log"
 cat > "$T/profile.json" <<'JSON'
@@ -1645,7 +1645,7 @@ cat > "$T/profile.json" <<'JSON'
  "test": {"cmd": ["sh", "-c", "echo \"$*\" >> ../calls.log", "t", "{files}"],
           "tagged": {"regex": "^//tag", "args": ["--tag"], "env_required": []}}}
 JSON
-HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack fake --checkpoint "$CP" --tests pkg/p_test.x,pkg/t_test.x --profile "$T/profile.json" --no-fix --suite >/dev/null
+HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --tests pkg/p_test.x,pkg/t_test.x --profile "$T/profile.json" --no-fix --suite >/dev/null
 [ "$(sort "$T/calls.log" | tr '\n' '|')" = "|t_test.x --tag|" ] || fail "gate_g0 --suite still runs tagged mapped tests: $(cat "$T/calls.log")"
 
 echo "- g2-launch: an app that never prints a DTD address is an environment failure, and stop is idempotent"

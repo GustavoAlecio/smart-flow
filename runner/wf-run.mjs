@@ -2,7 +2,8 @@
 // rollback are plain commands. The skills start it in the background and read the result file when it exits.
 //   node wf-run.mjs <name> --args-file F [--out F] [--permission-mode auto|acceptEdits|bypassPermissions|default]
 // Without the flag the mode is SMART_FLOW_PERMISSION_MODE, else auto.
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -11,6 +12,20 @@ import { loadWorkflow, sdkAgent, shExec, stackPermissions } from "./workflow-run
 
 const MODES = new Set(["default", "acceptEdits", "bypassPermissions", "auto", "dontAsk"]);
 const STOP_GRACE_MS = 15000;
+const STACKS_PY = fileURLToPath(new URL("../bin/stacks.py", import.meta.url));
+
+// The args carry the profile the skill wrote; a user one is replaced by the validated file, keeping only the run's
+// right to turn autofix off.
+export function resolveStack(args, env = process.env) {
+  if (!args.stack) return args;
+  if (!args.stack_name) throw new Error("args.stack sem stack_name");
+  const run = args.run_dir ? join(args.run_dir, "stack.json") : "";
+  const argv = [STACKS_PY, "show", args.stack_name, ...(run && existsSync(run) ? ["--profile", run] : [])];
+  const { origin, profile } = JSON.parse(execFileSync("python3", argv, { env, encoding: "utf8" }));
+  if (origin === "native") return { ...args, stack_origin: origin };
+  const autofix = args.stack.autofix?.length === 0 ? [] : profile.autofix;
+  return { ...args, stack_origin: origin, stack: { ...profile, ...(autofix ? { autofix } : {}) } };
+}
 
 export async function runWorkflow({ name, args, permissionMode = "auto", log = () => {}, queryFn, exec, agentsDir, abortController = new AbortController() }) {
   const sdk = sdkAgent({ cwd: args.project_path, permissionMode, abortController, queryFn, log, ...stackPermissions(args), ...(agentsDir ? { agentsDir } : {}) });
@@ -37,7 +52,7 @@ async function main() {
     log("uso: wf-run <workflow> --args-file F [--out F] [--permission-mode auto|acceptEdits|bypassPermissions|default|dontAsk]");
     process.exit(2);
   }
-  const args = JSON.parse(readFileSync(values["args-file"], "utf8"));
+  const args = resolveStack(JSON.parse(readFileSync(values["args-file"], "utf8")));
   const out = values.out || join(args.run_dir, "workflow-result.json");
 
   // A stop aborts the running agents; the workflow sees them come back empty and returns blocked/agent_failed.

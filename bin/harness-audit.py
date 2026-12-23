@@ -15,10 +15,13 @@ import argparse
 import json
 import re
 import shutil
+import os
 import subprocess
+import sys
 from pathlib import Path
 
-STACKS = Path.home() / ".claude" / "smart-flow" / "stacks"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stacks  # noqa: E402
 FVM_VERSIONS = Path.home() / "fvm" / "versions"
 TAIL = 2000
 PLATFORM_DIRS = {"ios": "ios", "darwin": "macos", "android": "android", "web": "web", "linux": "linux", "windows": "windows"}
@@ -265,7 +268,7 @@ def check_g0_smoke(prof, repo, out, evidence):
             out.append(finding("G0-ANALYZE", "critical", f"`{' '.join(args)}` não roda em {root.relative_to(repo) or '.'}: {(stdout + err)[-TAIL:]}", src))
         else:
             evidence.append(f"G0 analyze ok: {' '.join(args)} ({src})")
-    test = sample_file(repo, prof, "*_test*", "")
+    test = sample_file(repo, prof, (prof.get("probes") or {}).get("test_glob") or "*_test*", "")
     if test:
         root, args, (rc, stdout, err) = run_g0_cmd(prof, repo, "test", test)
         if rc != 0:
@@ -376,7 +379,13 @@ def main():
     ap.add_argument("--g2-targets", action="store_true", help="print the runtime targets (app, platform, device) as JSON and exit")
     a = ap.parse_args()
     repo = Path(a.repo).expanduser().resolve()
-    prof = json.loads((STACKS / f"{a.stack}.json").read_text())
+    try:
+        prof, origin = stacks.load(a.stack)
+    except stacks.StackError as e:
+        raise SystemExit(f"harness-audit: {e}")
+    if origin == "user":
+        for k, v in stacks.parse_env(stacks.env_bytes(a.stack)).items():
+            os.environ.setdefault(k, v)
     if a.g2_targets:
         print(json.dumps([t for t in g2_targets(prof, repo) if t["device"]], ensure_ascii=False))
         return

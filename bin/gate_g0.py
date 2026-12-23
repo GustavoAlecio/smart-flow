@@ -14,7 +14,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stacks  # noqa: E402
 
 BIN = Path.home() / ".claude" / "smart-flow" / "bin"
 STACKS = Path.home() / ".claude" / "smart-flow" / "stacks"
@@ -66,7 +70,9 @@ def expand(cmd, files, prefix):
 
 def stack_env(stack):
     env = dict(os.environ)
-    f = STACKS / f"{stack}.env"
+    # A user profile reads only its own env file, which its validation record covers.
+    user = not (stacks.NATIVE_DIR / f"{stack}.json").exists() and (stacks.local_dir() / "stacks" / f"{stack}.json").exists()
+    f = stacks.env_path(stack) if user else STACKS / f"{stack}.env"
     if f.exists():
         for line in f.read_text().splitlines():
             line = line.strip()
@@ -157,10 +163,15 @@ def parse_ruff_json(stdout, root, repo, sev_map):
     return found
 
 
-PARSERS = {"dart_machine": parse_dart_machine, "golangci_json": parse_golangci_json, "ruff_json": parse_ruff_json}
+def parse_exit_code(stdout, root, repo, sev_map):
+    return []
 
 
-def main():
+PARSERS = {"exit_code": parse_exit_code, "dart_machine": parse_dart_machine, "golangci_json": parse_golangci_json, "ruff_json": parse_ruff_json}
+
+
+def main(argv=None, profile=None):
+    """`profile` is for stack-validate.py alone, in process: no flag or env lets a run skip the validation."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
     ap.add_argument("--stack", required=True)
@@ -174,16 +185,23 @@ def main():
     # verify judges a fixed revision: it must not rewrite the tree, and it runs whole packages, not only mapped tests.
     ap.add_argument("--no-fix", action="store_true", help="skip autofix and codegen")
     ap.add_argument("--suite", action="store_true", help="also run the test suite of every package with changed source")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
 
     repo = Path(a.repo).resolve()
-    # The run's own stack (with per-run overrides such as an empty autofix) wins over the global profile.
-    override = Path(a.profile) if a.profile else None
-    prof = json.loads((override if override and override.exists() else STACKS / f"{a.stack}.json").read_text())
+    if profile is None:
+        try:
+            prof = stacks.effective(a.stack, a.profile)[0]
+        except stacks.StackError as e:
+            print(f"gate_g0: {e}", file=sys.stderr)
+            sys.exit(3)
+    else:
+        prof = profile
     markers = prof["detect"]
     sp = prof.get("sdk_prefix") or []
     prefix = sp if sp and shutil.which(sp[0]) and any((repo / m).exists() for m in prof.get("sdk_prefix_when", [])) else []
     env = stack_env(a.stack)
+    # A user profile was validated with its env on every command; native ones keep it on tests only.
+    tool_env = None if (stacks.NATIVE_DIR / f"{a.stack}.json").exists() else env
 
     findings, evidence = [], []
     changed = [p for p in checkpoint("changed", str(repo), a.checkpoint).splitlines() if p]
@@ -196,14 +214,14 @@ def main():
     if src:
         for cmd in [] if a.no_fix else prof.get("autofix", []):
             for root, files in group(src, repo, markers).items():
-                sh(expand(cmd, files, prefix), root)
+                sh(expand(cmd, files, prefix), root, env=tool_env)
 
         cg = None if a.no_fix else prof.get("codegen")
         if cg:
             rx = re.compile(cg["when_regex"], re.M)
             needs = [p for p in src if rx.search((repo / p).read_text(errors="ignore"))]
             for root in group(needs, repo, markers):
-                rc, out, err = sh(expand(cg["cmd"], [], prefix), root)
+                rc, out, err = sh(expand(cg["cmd"], [], prefix), root, env=tool_env)
                 if rc != 0:
                     findings.append({"id": "G0-CODEGEN", "severity": "critical", "file": str(root.relative_to(repo)) or ".",
                                      "line": 0, "rule_ref": "codegen", "message": (out + err)[-TAIL:]})
@@ -212,8 +230,8 @@ def main():
 
         an = prof["analyze"]
         for root, files in group(src, repo, markers).items():
-            rc, out, err = sh(expand(an["cmd"], files, prefix), root)
-            parsed = PARSERS[an.get("parser", "dart_machine")](out + "\n" + err, root, repo, an["severity_map"])
+            rc, out, err = sh(expand(an["cmd"], files, prefix), root, env=tool_env)
+            parsed = PARSERS[an.get("parser", "dart_machine")](out + "\n" + err, root, repo, an.get("severity_map", {}))
             if an.get("only_changed"):
                 # Package-level linters report on untouched files too; pre-existing debt is not this task's.
                 parsed = [f for f in parsed if f["file"] in src]
