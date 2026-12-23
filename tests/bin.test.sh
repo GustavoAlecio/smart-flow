@@ -1703,6 +1703,53 @@ done
 [ "$(grep -o '<script' "$W/p.html" | wc -l | tr -d ' ')" = 2 ] || fail "plan-review-page: unescaped markup from the data"
 case "$P" in *'id="c-3"'*) fail "plan-review-page: criteria past the section" ;; esac
 
+echo "- plan review record: --ata is validated, stored and leads the page (ADR 0032)"
+T=$(tmp)
+printf '{"feature":"Feat Ata","start_date":"2026-07-01T00:00:00Z"}' > "$T/current.json"
+wfr stage-start plan --workflow-dir "$T"
+cat > "$T/ata.json" <<'JSON'
+{"verdict":"conditions","headline":"Sustenta <com> ressalvas.",
+ "questions":[{"title":"Volta?","cols":["Jan","Fev"],"rows":[{"label":"Plano","cells":[{"text":"sim","tone":"ok"},{"text":"não","tone":"bad"}]}],"recommendation":"Voltar."}],
+ "risks":[{"id":"R1","severity":"high","title":"Reaparece","consequence":"Paga duas vezes.","evidence":"read","condition":"Duas etapas.",
+   "flow":{"actors":["Alex","API"],"steps":[{"from":0,"to":1,"text":"<apaga>","bad":true},{"from":1,"to":1,"text":"grava"}]}}],
+ "containers":{"nodes":[{"id":"u","label":"Casal","kind":"person"},{"id":"a","label":"App","kind":"app","changed":true},{"id":"d","label":"Banco","kind":"store"}],
+   "edges":[{"from":"u","to":"a"},{"from":"a","to":"d"},{"from":"u","to":"d","label":"direto","deploy":true},{"from":"d","to":"a"}]},
+ "decisions":[{"id":"D1","title":"Só marca","verdict":"accept","gains":["Nada some"],"losses":["Filtrar sempre"],"why":"Dinheiro."}],
+ "unproven":["Nada foi rodado."]}
+JSON
+wfr brief plan --workflow-dir "$T" --file "$BRIEF_OK" --ata "$T/ata.json" >/dev/null || fail "ata: valid record refused"
+python3 -c "
+import json,sys; g=[s for s in json.load(open(sys.argv[1]))['stages'] if s['stage']=='plan'][0]['gate']
+assert g['ata']==json.load(open(sys.argv[2])), g" "$T/report.json" "$T/ata.json" || fail "ata: stored as written"
+case "$(wfr show plan --workflow-dir "$T")" in *'Ata:'*'Recomendado: Voltar.'*) ;; *) fail "ata: show plan lists the record" ;; esac
+python3 "$BIN/plan-review-page.py" --workflow-dir "$T" --out "$T/p.html" >/dev/null || fail "ata: page"
+P=$(cat "$T/p.html")
+for want in 'Aprovar com condições' 'id="q-1"' 'id="r-R1"' 'id="d-D1"' 'id="conteineres"' 'id="sem-prova"' 'id="criterios"' '&lt;apaga&gt;' 'Sustenta &lt;com&gt;' '<b>0</b>riscos reproduzidos'; do
+  case "$P" in *"$want"*) ;; *) fail "ata page missing: $want" ;; esac
+done
+case "$P" in *'Riscos aceitos'*) fail "ata page: the old risk list stays" ;; esac
+ata_refused() {
+  local label=$1 want=$2 got=0
+  python3 -c "import json,sys; a=json.load(open(sys.argv[1])); exec(sys.argv[2]); json.dump(a,open(sys.argv[3],'w'))" "$T/ata.json" "$3" "$T/bad.json"
+  report_snap "$T"
+  wfr brief plan --workflow-dir "$T" --file "$BRIEF_OK" --ata "$T/bad.json" >/dev/null 2>"$T/err" || got=$?
+  [ "$got" = 2 ] || fail "ata $label: expected exit 2, got $got"
+  report_untouched "$T" "ata $label"
+  case "$(cat "$T/err")" in "wf-report: $want"*) ;; *) fail "ata $label: stderr '$(cat "$T/err")'" ;; esac
+}
+ata_refused "verdict" "ata.verdict" "a['verdict']='maybe'"
+ata_refused "a decision without a loss" "ata.decisions[0].losses" "a['decisions'][0]['losses']=[]"
+ata_refused "short grid row" "ata.questions[0].rows[0].cells" "a['questions'][0]['rows'][0]['cells'].pop()"
+ata_refused "actor out of range" "ata.risks[0].flow.steps[0].to" "a['risks'][0]['flow']['steps'][0]['to']=5"
+ata_refused "edge to nowhere" "ata.containers.edges[0].to" "a['containers']['edges'][0]['to']='zz'"
+ata_refused "7 risks" "ata.risks" "a['risks']=a['risks']*7"
+python3 -c "import json,sys; b=json.load(open(sys.argv[1])); b['ata']={}; json.dump(b,open(sys.argv[2],'w'))" "$BRIEF_OK" "$T/inside.json"
+wfr brief plan --workflow-dir "$T" --file "$T/inside.json" >/dev/null 2>&1 && fail "ata inside --file must be refused"
+wfr brief tasks --workflow-dir "$T" --file "$BRIEF_OK" --ata "$T/ata.json" >/dev/null 2>"$T/err" && fail "ata outside gate plan"
+for a in plan-opponent plan-moderator; do
+  [ -f "$BIN/../agents/$a.md" ] && grep -qF "\`$a\`" "$SKILLS/plan/SKILL.md" || fail "plan: agent $a missing"
+done
+
 echo "- release: version from conventional commits, CHANGELOG section, notes, nothing to ship"
 T=$(tmp); git -C "$T" init -q
 c() { git -C "$T" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "$1" ${2:+-m "$2"}; }

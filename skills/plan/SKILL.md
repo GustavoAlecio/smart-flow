@@ -128,9 +128,20 @@ Write with **Write** to `$WF_DIR/.gate-plan.json`:
 - `map` only when "Impacted files" has a row, built from the current `plan.md`. Up to 8 `nodes`, one per piece of the design in product language, not one per file. `state` is `new`, `changed` or `existing`; `new` and `changed` carry 1 to 6 `paths`, globs relative to the repo root that match that piece's files in the table (`*` stops at `/`, `**` crosses it, `x/` is the folder; no `./`, `..` or `\`). Ids are unique and never start with `unplanned:`. Labels up to 32 characters and never a path, class or file name (`brief` refuses a `/`), notes up to 80, edge labels up to 60, globs up to 120.
 - `approaches`: the chosen one plus up to two dropped from "Decisions", exactly one `chosen`; `gains` and `costs` up to 3 each. `ignore` lists tests, fixtures and generated files that are no piece.
 
+### Review record (`structural` plans only)
+
+A plan marked `structural` is argued before the user sees it (ADR 0032); any other plan skips this block and every `--ata` below.
+
+1. Start three `plan-opponent` agents in one message, one per lens (`engineering`, `operations`, `product`). Each prompt carries the repo path, the paths of `spec.md` and `plan.md`, the lens, the stack, the `.map/index.md` path when there is one, and whether code of this cycle already exists. Do not add your own reasoning or defense of the plan.
+2. Start one `plan-moderator` with the same paths, the three reports verbatim and the output path `$WF_DIR/.gate-ata.json`.
+
+Then record the brief with the review record:
+
 ```bash
-python3 ~/.claude/smart-flow/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json"
+python3 ~/.claude/smart-flow/bin/wf-report.py brief plan --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-plan.json" --ata "$WF_DIR/.gate-ata.json"
 ```
+
+A refusal whose stderr starts with `wf-report: ata` goes back to `plan-moderator` once, with the stderr; on a second one, drop `--ata` and say "review record unavailable".
 
 Exit 2: fix the field the stderr names and run it once more. On a second refusal whose stderr starts with `wf-report: map`, run it a third time without the map and say "map unavailable":
 
@@ -153,8 +164,9 @@ python3 ~/.claude/smart-flow/bin/plan-review-page.py --workflow-dir "$WF_DIR" --
 - `skip`: build the page with `--status info`, publish it, print the summary in 3 to 5 lines, the link and `Gate plan: passed`, set `status` to `"plan_approved"` in `current.json` and run `/tasks`.
 - `ask`: build the page with `--status open`, publish it and give the link with one line: comment on any piece, approach, criterion or risk on the page, or ask here. Then review it with the user, as many turns as they want:
   - Read the page's comments with the artifacts server's comment tools and the user's messages. Answer each one where it was made: explain the piece, the trade-off and the code it touches (read the code, never answer from memory), and say plainly when you disagree.
-  - When comments change the design or a criterion, gather what was agreed in one round: Write it to `$WF_DIR/.gate-answer.md` and run `wf-report.py answer plan --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"` (the block goes to `revising`), apply it to `plan.md` (to `spec.md` for a criterion, then note it in the plan's "Decisions"), rebuild the brief file with `"changes": ["<what changed>"]`, run `brief` again and republish the page. When `brief` refuses with `rodadas esgotadas`, stop changing and go to the question below.
-  - When the user signals they are done, or has nothing left open, ask one `AskUserQuestion`, "Plan approved for tasks?":
+  - With a review record, its `questions` come first: each one the user answers differently from the plan is a change.
+  - When comments change the design or a criterion, gather what was agreed in one round: Write it to `$WF_DIR/.gate-answer.md` and run `wf-report.py answer plan --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"` (the block goes to `revising`), apply it to `plan.md` (to `spec.md` for a criterion, then note it in the plan's "Decisions"), rebuild the brief file with `"changes": ["<what changed>"]`, run `plan-moderator` again with the previous `.gate-ata.json` and the changes (no new opponents), run `brief` with `--ata` and republish the page. When `brief` refuses with `rodadas esgotadas`, stop changing and go to the question below.
+  - When the user signals they are done, or has nothing left open, ask one `AskUserQuestion`, "Plan approved for tasks?". With a review record, list its open conditions in the question: approving accepts them, so before `--approve` write each into `plan.md` ("Decisions" or "Risks") and record it as a decision, which is what G1 checks:
     - **Approve (Recommended)**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --approve`, rebuild the page with `--status approved` and republish it, set `status` to `"plan_approved"` and run `/tasks`.
     - **Keep reviewing**: back to the comments.
     - **Reject**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --reject`, run `stage-end plan --status blocked` with the same `--summary-file` and stop.
