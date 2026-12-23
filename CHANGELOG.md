@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.0 (2026-12-23)
+
+### Features
+
+- plan: argue structural plans and show the review record on the gate page (3bca374)
+
 ## v0.2.0 (2026-12-23)
 
 ### Features
