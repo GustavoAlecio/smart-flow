@@ -53,7 +53,7 @@ def load_stack(run, args):
         return json.loads((run / "stack.json").read_text())
     name = args.get("stack_name")
     stack = dict(args.get("stack") or {})
-    profile = HOME / "stacks" / f"{name}.json"
+    profile = HOME / "smart-flow" / "stacks" / f"{name}.json"
     if name and profile.exists():
         stack = json.loads(profile.read_text()) | stack
     return stack | {"name": name} if stack else None
