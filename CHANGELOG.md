@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.0 (2026-12-23)
+
+### Features
+
+- stacks: local stack profiles approved by a validator (cee46d5)
+- plan: review page as a briefing with a lane map of the pieces (2d5c9c5)
+
+### Fixes
+
+- eval: load stack profiles from the installed smart-flow directory (8e91f44)
+
 ## v0.1.0 (2026-12-17)
 
 ### Breaking changes
