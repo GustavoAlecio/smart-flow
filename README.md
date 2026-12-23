@@ -77,7 +77,7 @@ Then open your project in Claude Code and describe what you want:
 
 ## Supported stacks
 
-**Flutter** (the most exercised, with QA on the running app), **Dart packages**, **Go** and **Python (uv)**. New ones are added as profiles in [`stacks/`](stacks).
+**Flutter** (the most exercised, with QA on the running app), **Dart packages**, **Go** and **Python (uv)**. Another stack? Write a [local profile](docs/smart-flow.md#your-own-stack): nothing goes to the repo, and it runs only after a validator proves that broken code fails.
 
 ## Requirements
 

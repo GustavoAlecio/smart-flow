@@ -18,6 +18,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import stacks  # noqa: E402
+
 HOME = Path.home() / ".claude"
 CASES = HOME / "evals" / "cases"
 TASK_RESET = ("tier", "attempts", "feedback", "status", "escalations")
@@ -53,9 +56,11 @@ def load_stack(run, args):
         return json.loads((run / "stack.json").read_text())
     name = args.get("stack_name")
     stack = dict(args.get("stack") or {})
-    profile = HOME / "smart-flow" / "stacks" / f"{name}.json"
-    if name and profile.exists():
-        stack = json.loads(profile.read_text()) | stack
+    if name:
+        try:
+            stack = json.loads(stacks.find(name)[0].read_text()) | stack
+        except stacks.StackError:
+            pass
     return stack | {"name": name} if stack else None
 
 

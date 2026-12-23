@@ -1,0 +1,22 @@
+{
+  "name": "node-ts",
+  "detect": ["package.json"],
+  "detect_regex": "\"typescript\"",
+  "source_ext": [".ts"],
+  "generated_suffixes": [".d.ts"],
+  "setup": [],
+  "analyze": {"cmd": ["node", "scripts/lint.mjs", "{files}"], "parser": "exit_code"},
+  "test": {"cmd": ["node", "scripts/test.mjs", "{files}"]},
+  "probes": {
+    "test_glob": "*.test.ts",
+    "lint": {"path": "src/sf_probe.ts", "content": "debugger;\n"},
+    "test": {"path": "src/sf_probe.test.ts", "content": "throw new Error(\"probe\");\n"}
+  },
+  "g1_task_reviewer": "general-purpose",
+  "g1_reviewers": ["general-purpose"],
+  "g2_agent": "general-purpose",
+  "g2_device": "local-cli",
+  "g2_runtime": "Prove each criterion with the test suite.",
+  "rules_dir": ".claude/rules",
+  "adr_dir": "docs/adr"
+}

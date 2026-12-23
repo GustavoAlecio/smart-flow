@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { runWorkflow } from "../wf-run.mjs";
+import { fileURLToPath } from "node:url";
+import { resolveStack, runWorkflow } from "../wf-run.mjs";
 import { AGENTS_DIR, agentBody, shExec, stackPermissions } from "../workflow-runner.mjs";
 
 function agentsDir(...names) {
@@ -73,6 +74,25 @@ test("stackPermissions: pre-approves the stack's own commands and the flow scrip
   ]);
   assert.deepEqual(p.additionalDirectories, ["/w", "/h/p"]);
   assert.deepEqual(stackPermissions({ project_path: "/r", stack: { test: { cmd: ["go", "test", "-race", "{pkgs}"] } } }, []).allowedTools.slice(0, 1), ["Bash(go test:*)"]);
+});
+
+test("stackPermissions: a user profile is pre-approved by its whole fixed argv", () => {
+  const stack = { analyze: { cmd: ["npx", "--no-install", "eslint", "{files}"] }, test: { cmd: ["npm", "run", "test", "--silent"] } };
+  const p = stackPermissions({ project_path: "/r", stack_origin: "user", stack }, []);
+  assert.deepEqual(p.allowedTools.slice(0, 2), ["Bash(npx --no-install eslint:*)", "Bash(npm run test --silent:*)"]);
+});
+
+test("resolveStack: a user profile nobody validated stops the run, a native one passes through", () => {
+  const home = mkdtempSync(join(tmpdir(), "wf-home-"));
+  mkdirSync(join(home, "smart-flow.local", "stacks"), { recursive: true });
+  const profile = fileURLToPath(new URL("../../tests/fixtures/node-ts.profile.json", import.meta.url));
+  copyFileSync(profile, join(home, "smart-flow.local", "stacks", "node-ts.json"));
+  const env = { ...process.env, CLAUDE_HOME: home, PYTHONDONTWRITEBYTECODE: "1" };
+  assert.throws(() => resolveStack({ stack_name: "node-ts", stack: {} }, env), /nunca validado/);
+  const args = resolveStack({ stack_name: "go", stack: { test: { cmd: ["go", "test"] } } }, env);
+  assert.equal(args.stack_origin, "native");
+  assert.deepEqual(args.stack.test.cmd, ["go", "test"]);
+  assert.throws(() => resolveStack({ stack: {} }, env), /stack_name/);
 });
 
 test("runWorkflow: every agent session gets the stack permissions", async () => {

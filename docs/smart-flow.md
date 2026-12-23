@@ -120,7 +120,7 @@ Unconditional stops (a blocking challenge, `backtrack`, `blocked`, an existing b
 
 ## Stack profiles
 
-`stacks/<name>.json` tells the workflow how a stack is gated. `/implement` picks the profile whose `detect` file exists at the repo root or at the package root nearest the task's files. Profiles may share a marker: `detect_regex` narrows one to files whose content matches, and the narrower profile wins (`flutter` needs `sdk: flutter` in `pubspec.yaml`; `dart-package` takes the rest).
+`stacks/<name>.json` tells the workflow how a stack is gated. `bin/stacks.py resolve` picks the profile whose `detect` file exists at the repo root or at the package root nearest the task's files. Profiles may share a marker: `detect_regex` narrows one to files whose content matches, and the narrower profile wins (`flutter` needs `sdk: flutter` in `pubspec.yaml`; `dart-package` takes the rest).
 
 ```json
 {
@@ -137,7 +137,33 @@ Unconditional stops (a blocking challenge, `backtrack`, `blocked`, an existing b
 }
 ```
 
-Commands run from the nearest package root, so melos/monorepos work. `fvm` is prefixed automatically when the repo has `.fvmrc`. Adding a stack takes a profile, the analyzer parser in `gate_g0.py` and a QA agent. The workflows don't change.
+Commands run from the nearest package root, so melos/monorepos work. `fvm` is prefixed automatically when the repo has `.fvmrc`. Adding a native stack takes a profile, the analyzer parser in `gate_g0.py` and a QA agent. The workflows don't change.
+
+### Your own stack
+
+A profile for any other stack lives in `~/.claude/smart-flow.local/stacks/<name>.json` (variables in `<name>.env`, `KEY=value` per line), outside both the clone and your project. A native profile with the same name wins. [`tests/fixtures/node-ts.profile.json`](../tests/fixtures/node-ts.profile.json) is a complete one.
+
+| Field | Meaning |
+|---|---|
+| `name`, `detect`, `detect_regex` | same as the file name; marker files; content filter, required when `detect` collides with a native profile |
+| `source_ext`, `generated_suffixes` | what counts as source |
+| `setup` | argv lists that prepare the validation copy (install dependencies); used by validation only |
+| `analyze` | `{"cmd": [...], "parser": "exit_code"}` |
+| `test` | `{"cmd": [...]}`; `{files}` receives the test files |
+| `probes` | `test_glob`, plus `lint` and `test`, each a `{path, content}` that must fail |
+| `g1_task_reviewer`, `g1_reviewers`, `g2_agent` | `general-purpose` or an agent in `~/.claude/agents/` |
+| `g2_device`, `g2_runtime`, `rules_dir`, `adr_dir` | as in the native profiles |
+| `autofix` | optional |
+
+It runs nothing until you approve it, in your own terminal:
+
+```bash
+python3 ~/.claude/smart-flow/bin/stack-validate.py <name> --project <repo>
+```
+
+It shows every command and probe, asks for confirmation, and in a throwaway copy of the project (tracked and non-ignored files) runs `setup`, checks that the intact code passes and that each probe fails. The record keeps the SHA-256 of the profile and of its `.env`, so any edit to either requires a new run; the confirmation lists the variable names, never the values. Commands must be argv lists with no shell or inline code, and agents get pre-approval for exactly their fixed part, so a runner (`node`, `npm`, `python`, `uv`…) needs a concrete target before `{files}`: `npx --no-install eslint` passes, `npm run` alone does not.
+
+Limits: the copy is not a sandbox; the confirmation stops accidents, not an agent set on faking a terminal; a project with existing lint errors does not validate; there is no codegen for user stacks.
 
 ## Project memory
 

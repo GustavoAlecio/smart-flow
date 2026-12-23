@@ -24,7 +24,12 @@ Exit 1: show the errors, point to `/tasks` and stop; G0 would fail them by const
 
 ## 2. Stack and harness
 
-Pick the profile in `~/.claude/smart-flow/stacks/*.json` whose `detect` file exists at the repo root or at the package root nearest the `affects` (an app in `app/` counts). A profile with `detect_regex` matches only when that file's content matches it, and it wins over a profile with the same `detect` and no regex (`flutter` over `dart-package` for a Flutter app). In a monorepo, take the folder where most `affects` fall. No profile matches: stop and name the missing stack; nothing runs without G0.
+```bash
+python3 ~/.claude/smart-flow/bin/stacks.py resolve --repo "$PROJECT_PATH" --affects <every affects of the tasks>
+python3 ~/.claude/smart-flow/bin/stacks.py show <stack>
+```
+
+`resolve` picks the profile by its `detect` file (and `detect_regex`) at the package most `affects` fall in, over native and user profiles; `show` prints `{"origin", "profile"}`: the profile to run is `profile`. Exit 3 from either: show stderr and stop, nothing runs without G0. For a user profile not validated or changed, tell the user to run `python3 ~/.claude/smart-flow/bin/stack-validate.py <stack> --project "$PROJECT_PATH"` in their own terminal: never run it, answer its prompt or write its record yourself.
 
 ```bash
 python3 ~/.claude/smart-flow/bin/harness-audit.py --repo "$PROJECT_PATH" --stack <stack> --phase kickoff --text

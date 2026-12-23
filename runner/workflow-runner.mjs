@@ -33,6 +33,8 @@ export function shExec({ cwd, signal, log = () => {} }) {
 // Pre-approves what the stack profile already runs deterministically (format, codegen, analyze, test) and the flow's
 // own scripts, and lets agents read the cycle's spec, plan and lessons: without it an agent in acceptEdits mode, or
 // one whose allowlist lacks them, cannot run the suite and its gate comes back inconclusive.
+// A user profile is pre-approved by its whole fixed argv, which is what its validation proved; a native one by the
+// command up to its first flag.
 // SMART_FLOW_CMD_WRAPPERS names the wrappers a PreToolUse hook prepends (e.g. "rtk"): the permission check sees the
 // rewritten command, so each rule is also granted behind every wrapper.
 const FLOW_SCRIPTS = ["bash ~/.claude/smart-flow/bin/wf-checkpoint.sh", "python3 ~/.claude/smart-flow/bin/adr-index.py"];
@@ -41,8 +43,9 @@ export function stackPermissions(args, wrappers = (process.env.SMART_FLOW_CMD_WR
   const s = args.stack || {};
   const cmds = [...(s.autofix || []), s.codegen?.cmd, s.analyze?.cmd, s.test?.cmd].filter(Array.isArray);
   const heads = cmds.map((c) => {
-    const i = c.findIndex((t) => t.startsWith("-") || t.startsWith("{"));
-    return c.slice(0, Math.min(i < 0 ? c.length : i, 3)).join(" ");
+    const user = args.stack_origin === "user";
+    const i = c.findIndex((t) => t.startsWith("{") || (!user && t.startsWith("-")));
+    return c.slice(0, Math.min(i < 0 ? c.length : i, user ? c.length : 3)).join(" ");
   });
   const prefix = (s.sdk_prefix || []).join(" ");
   const plain = [...heads, ...(prefix ? heads.filter((h) => /^(dart|flutter)\b/.test(h)).map((h) => `${prefix} ${h}`) : []), ...FLOW_SCRIPTS];
