@@ -37,7 +37,9 @@ PY
 }
 edit() { python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); exec(sys.argv[2]); json.dump(d,open(p,"w"))' "$PROF" "$1"; }
 reset() { cp "$ROOT/tests/fixtures/node-ts.profile.json" "$PROF"; rm -f "$REC" "$T/marker"; }
-snapshot() { (cd "$1" && find . -type f -not -name '*.pyc' -not -path '*/node_modules/*' -print0 | sort -z | xargs -0 shasum) ; }
+snapshot() { local dir=$1; shift; (cd "$dir" && find . -type f -not -name '*.pyc' -not -path '*/node_modules/*' "$@" -print0 | sort -z | xargs -0 shasum) ; }
+# git activity and worktrees of other sessions change under the checkout while the test runs
+OTHERS=(-not -path './.git/*' -not -path './.claude/worktrees/*')
 
 echo "- stacks: the user profile is resolved and runs nothing before validation"
 reset
@@ -54,10 +56,10 @@ edit "d['setup']=[['touch','$T/marker']]"
 
 echo "- stack-validate: approves the fixture and leaves project and checkout untouched"
 reset
-snapshot "$P" > "$T/before-p"; snapshot "$ROOT" > "$T/before-r"
+snapshot "$P" > "$T/before-p"; snapshot "$ROOT" "${OTHERS[@]}" > "$T/before-r"
 tty_run s >"$T/out" || fail "validation: $(cat "$T/out")"
 snapshot "$P" | diff - "$T/before-p" >/dev/null || fail "project changed"
-snapshot "$ROOT" | diff - "$T/before-r" >/dev/null || fail "checkout changed"
+snapshot "$ROOT" "${OTHERS[@]}" | diff - "$T/before-r" >/dev/null || fail "checkout changed"
 [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$REC")" = "$(shasum -a 256 "$PROF" | cut -d' ' -f1)" ] || fail "record sha"
 CP=$("$BIN/wf-checkpoint.sh" create "$P"); echo "export const two = 2;" > "$P/src/two.ts"
 python3 "$BIN/gate_g0.py" --repo "$P" --stack node-ts --checkpoint "$CP" --tests src/sum.test.ts \
@@ -65,7 +67,7 @@ python3 "$BIN/gate_g0.py" --repo "$P" --stack node-ts --checkpoint "$CP" --tests
 rm "$P/src/two.ts"
 
 echo "- stack-validate: a command that always succeeds is rejected"
-snapshot "$P" > "$T/before-p"; snapshot "$ROOT" > "$T/before-r"
+snapshot "$P" > "$T/before-p"; snapshot "$ROOT" "${OTHERS[@]}" > "$T/before-r"
 for kind in test analyze; do
   reset; edit "d['$kind']['cmd']=['true']"
   ! tty_run s >"$T/out" || fail "$kind=true approved"
@@ -73,7 +75,7 @@ for kind in test analyze; do
   grep -q "probe de $label não reprovado" "$T/out" || fail "$kind=true: $(cat "$T/out")"
   [ ! -e "$REC" ] || fail "$kind=true left a record"
   snapshot "$P" | diff - "$T/before-p" >/dev/null || fail "project changed on a rejection"
-  snapshot "$ROOT" | diff - "$T/before-r" >/dev/null || fail "checkout changed on a rejection"
+  snapshot "$ROOT" "${OTHERS[@]}" | diff - "$T/before-r" >/dev/null || fail "checkout changed on a rejection"
 done
 
 echo "- stacks: an edited profile runs nothing"
