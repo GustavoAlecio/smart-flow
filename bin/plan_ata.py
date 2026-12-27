@@ -46,9 +46,11 @@ summary{cursor:pointer;padding:13px 0;color:var(--soft)}
 summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 details>:not(summary){margin-bottom:16px}
 details ul,details ol{padding-left:20px;font-size:.92rem}details li{margin-top:6px}
-.piece summary{color:var(--ink)}.piece .st,.piece .nt{color:var(--soft);margin-right:8px}
+.piece summary{color:var(--ink)}.piece .st,.piece .nt{color:var(--soft)}.piece .st{margin-right:8px}.piece .nt{margin-left:8px}
 dt{color:var(--soft);font-size:.85rem}dd{margin-bottom:6px}
-.crit li{list-style:none}.crit{padding-left:0}
+.crit{padding-left:0}.crit li{list-style:none;display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px}
+.crit .num{color:var(--accent)}.crit strong{display:block}.crit p{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:4px}
+.muted,.key{color:var(--soft)}.warn{color:var(--bad)}
 :target{background:var(--tint)}
 .t{fill:var(--ink);font-size:14px;font-weight:400}
 .s{fill:var(--soft);font-size:12px;font-weight:400;paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
@@ -169,7 +171,9 @@ def sequence_svg(d, mid) -> str:
         y, a, b, bad = 68 + row * i, s["from"], s["to"], bool(s.get("bad"))
         cls = "s bad" if bad else "s"
         if a == b:
-            x, side = xs[a], -1 if a == len(actors) - 1 else 1
+            x = xs[a]
+            # To the right unless the text would leave the drawing.
+            side = 1 if a < len(actors) - 1 and x + 34 + len(s["text"]) * 6 <= WIDTH else -1
             out.append(arrow([(x, y - 14), (x + 26 * side, y - 14), (x + 26 * side, y + 2), (x + 3 * side, y + 2)], mid, bad))
             out.append(text(x + 34 * side, y - 2, s["text"], cls, "start" if side > 0 else "end"))
         else:

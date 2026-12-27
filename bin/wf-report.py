@@ -732,12 +732,17 @@ def check_graph(field, d):
         if cell in cells:
             raise InputError(f"{f}: mesma posição de {cells[cell]} (col {cell[0]}, row {cell[1]})")
         cells[cell] = n["id"]
+    linked = set()
     for f, e in check_objs(f"{field}.edges", d.get("edges", []), 1, 12):
         for end in ("from", "to"):
             if e.get(end) not in ids:
                 raise InputError(f"{f}.{end}: {excerpt(e.get(end))} não é nó (ids: {', '.join(ids)})")
         if e["from"] == e["to"]:
             raise InputError(f"{f}: liga o nó a ele mesmo")
+        pair = frozenset((e["from"], e["to"]))
+        if pair in linked:
+            raise InputError(f"{f}: já há uma seta entre {e['from']} e {e['to']}; junte num rótulo só")
+        linked.add(pair)
         if "label" in e:
             check_text(f"{f}.label", e["label"], 14)
         blocker = plan_ata.crossed(d["nodes"], e)

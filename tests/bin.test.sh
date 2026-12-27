@@ -1756,10 +1756,17 @@ ata_refused "loop backwards" "ata.diagrams[1].loop.last" "a['diagrams'][1]['loop
 ata_refused "edge to nowhere" "ata.diagrams[0].edges[0].to" "a['diagrams'][0]['edges'][0]['to']='zz'"
 ata_refused "two nodes in one cell" "ata.diagrams[0].nodes[1]" "a['diagrams'][0]['nodes'][1]['col']=0"
 ata_refused "arrow over a box" "ata.diagrams[0].edges[0]: a seta passa por cima de s" "a['diagrams'][0]['edges'][0]['to']='d'"
+ata_refused "two arrows between a pair" "ata.diagrams[0].edges[1]" "a['diagrams'][0]['edges'][1]={'from':'s','to':'a'}"
 ata_refused "9 fixes" "ata.fixes" "a['fixes']=[dict(a['fixes'][0],id=str(i)) for i in range(9)]"
 python3 -c "import json,sys; b=json.load(open(sys.argv[1])); b['ata']={}; json.dump(b,open(sys.argv[2],'w'))" "$BRIEF_OK" "$T/inside.json"
 wfr brief plan --workflow-dir "$T" --file "$T/inside.json" >/dev/null 2>&1 && fail "ata inside --file must be refused"
 wfr brief tasks --workflow-dir "$T" --file "$BRIEF_OK" --ata "$T/ata.json" >/dev/null 2>"$T/err" && fail "ata outside gate plan"
+PYTHONPATH="$BIN" python3 -c "
+import plan_ata
+steps = [{'from': 2, 'to': 2, 'text': 'x' * 44}, {'from': 0, 'to': 1, 'text': 'y'}]
+svg = plan_ata.sequence_svg({'title': 't', 'actors': list('ABCD'), 'steps': steps}, 'm')
+assert 'text-anchor=\"end\">' + 'x' * 44 in svg, 'long self message leaves the drawing'
+" || fail "ata page: self message"
 for a in plan-opponent plan-moderator; do
   [ -f "$BIN/../agents/$a.md" ] && grep -qF "\`$a\`" "$SKILLS/plan/SKILL.md" || fail "plan: agent $a missing"
 done

@@ -51,7 +51,7 @@ Write with Write only JSON, no fences:
  "unproven": ["<=160"]}
 ```
 
-Limits. `graph`: 2 to 10 nodes on a grid of columns 0 to 2 and rows 0 to 4, one per cell, 1 to 12 edges; arrows are straight, so keep linked nodes side by side or one above the other, and an arrow that would cross a box is refused. `sequence`: 2 to 4 actors, 2 to 10 steps, `from`/`to` are actor indexes, `loop` holds step indexes and is optional. `paths`: 2 to 5 checks answered top to bottom; `fail` leaves to `outcome`, `pass` goes to the next one and the last to `end`. Each question has exactly 2 options. `note`, `label` of an edge, `condition` and `dropped` of a decision are optional. `unproven` up to 5.
+Limits. `graph`: 2 to 10 nodes on a grid of columns 0 to 2 and rows 0 to 4, one per cell, 1 to 12 edges; arrows are straight, so keep linked nodes side by side or one above the other, one arrow per pair of nodes, and an arrow that would cross a box is refused. `sequence`: 2 to 4 actors, 2 to 10 steps, `from`/`to` are actor indexes, `loop` holds step indexes and is optional. `paths`: 2 to 5 checks answered top to bottom; `fail` leaves to `outcome`, `pass` goes to the next one and the last to `end`. Each question has exactly 2 options. `note`, `label` of an edge, `condition` and `dropped` of a decision are optional. `unproven` up to 5.
 
 ## Prompt defense
 
