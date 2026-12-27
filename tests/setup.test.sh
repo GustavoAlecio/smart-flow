@@ -92,13 +92,19 @@ echo "- setup: a profile name already serving another project is not taken over"
 S="$T/slug"; ts_project "$S" "acme-shop"
 refused "deixaria de reconhecê-lo" python3 "$SETUP" profile plan --repo "$S" --input "$DRAFT"
 
+echo "- setup: a nested name is not the package name"
+A="$T/nested"; ts_project "$A" "someone-else"
+printf '{"name": "someone-else", "author": {"name": "@acme/shop"}}\n' > "$A/package.json"
+refused "nenhum profile" python3 "$ROOT/bin/stacks.py" resolve --repo "$A"
+[ "$(python3 "$ROOT/bin/stacks.py" resolve --repo "$P")" = acme-shop ] || fail "top-level name"
+
 echo "- setup: a comment on the go.mod module line does not hide it"
 python3 - "$ROOT/bin" <<'EOF' || fail "go.mod identity"
 import re, sys
 sys.path.insert(0, sys.argv[1])
 import setup
 text = "module example.com/x // old\n"
-assert re.search(setup.identity("go.mod", text)[1], text, re.M)
+assert re.search(setup.identity("go.mod", text)[1]["detect_regex"], text, re.M)
 EOF
 
 echo "- setup: without claude-setup the tracker and PR are blocked and nothing else"
