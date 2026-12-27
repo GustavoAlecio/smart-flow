@@ -76,6 +76,12 @@ Write `$WF_DIR/spec.md`: complete and assertive, concise bullets, up to 7 per se
 ## 6. Close the stage
 
 ```bash
+python3 ~/.claude/smart-flow/bin/wf_gate.py spec-size --workflow-dir "$WF_DIR" || true
+```
+
+A `level` of `warn`: show its `message` to the user with the spec summary. It is a warning: go on, and do not split or cut the spec because of it.
+
+```bash
 bash ~/.claude/smart-flow/bin/capture-metrics.sh end specify "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 

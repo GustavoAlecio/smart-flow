@@ -24,6 +24,8 @@ kickoff ─► specify ─► challenge-spec ─► plan ─► tasks ─► imp
 | `/verify` | `smart-verify` workflow | opus / sonnet | verify report, re-entry runs |
 | `/complete` | skill | sonnet | proposed ADRs, lessons, `routing.json`, archived cycle |
 
+`/specify` and `/challenge-spec` run `wf_gate.py spec-size`, which counts the words of the rules and acceptance criteria and warns above 1600 that the phase may be too big to review. It never blocks.
+
 `/auto` skips the confirmations between stages that depend on it (such as the kickoff classification). It does not decide the `spec`, `plan`, `tasks` and `pr` gates: `wf-report.py gate` does, from the report (see Decision gates). It never auto-decides a `BLOQUEANTE` challenge, a `backtrack` or a `blocked` run.
 
 ## The model ladder
