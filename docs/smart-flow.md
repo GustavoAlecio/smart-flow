@@ -153,7 +153,7 @@ A profile for any other stack lives in `~/.claude/smart-flow.local/stacks/<name>
 
 | Field | Meaning |
 |---|---|
-| `name`, `detect`, `detect_regex` | same as the file name; marker files; content filter, required when `detect` collides with a native profile |
+| `name`, `detect`, `detect_regex`, `detect_name` | same as the file name; marker files; content filter; top-level `name` of a JSON marker. One of the two filters is required when `detect` collides with a native profile |
 | `source_ext`, `generated_suffixes` | what counts as source |
 | `setup` | argv lists that prepare the validation copy (install dependencies); used by validation only |
 | `analyze` | `{"cmd": [...], "parser": "exit_code"}` |

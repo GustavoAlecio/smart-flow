@@ -21,7 +21,7 @@ NATIVE_DIR = Path(__file__).resolve().parent.parent / "stacks"
 
 REQUIRED = ("name", "detect", "source_ext", "generated_suffixes", "setup", "analyze", "test", "probes",
             "g1_task_reviewer", "g1_reviewers", "g2_agent", "g2_device", "g2_runtime", "rules_dir", "adr_dir")
-OPTIONAL = ("detect_regex", "autofix")
+OPTIONAL = ("detect_regex", "detect_name", "autofix")
 BUILTIN_AGENTS = {"general-purpose"}
 SHELLS = {"sh", "bash", "zsh", "fish", "env"}
 INLINE_FLAGS = {"-c", "-e", "--eval"}
@@ -134,6 +134,8 @@ def detect_errors(prof) -> list:
             re.compile(prof["detect_regex"])
         except (re.error, TypeError):
             return ["detect_regex não é uma expressão regular válida"]
+    if "detect_name" in prof and not (isinstance(prof["detect_name"], str) and prof["detect_name"]):
+        return ["detect_name precisa ser um texto"]
     return []
 
 
@@ -181,8 +183,8 @@ def schema_errors(prof, name: str) -> list:
     for agent in [prof["g1_task_reviewer"], *prof["g1_reviewers"], prof["g2_agent"]]:
         if agent not in BUILTIN_AGENTS and not (claude_dir() / "agents" / f"{agent}.md").exists():
             errors.append(f"agente sem arquivo: {agent}")
-    if not prof.get("detect_regex") and any(set(prof["detect"]) & set(n["detect"]) for n in natives()):
-        errors.append("detect colide com um profile nativo: declare detect_regex")
+    if not narrowed(prof) and any(set(prof["detect"]) & set(n["detect"]) for n in natives()):
+        errors.append("detect colide com um profile nativo: declare detect_regex ou detect_name")
     return errors
 
 
@@ -307,9 +309,25 @@ def package_dir(repo: Path, affects: list, markers: set) -> Path:
     return hits.most_common(1)[0][0] if hits else repo
 
 
+def narrowed(prof: dict) -> bool:
+    return bool(prof.get("detect_regex") or prof.get("detect_name"))
+
+
+def json_name(path: Path):
+    """The top-level `name` of a JSON manifest: a regex cannot tell it from `author.name`."""
+    try:
+        doc = json.loads(path.read_text(errors="ignore"))
+    except ValueError:
+        return None
+    return doc.get("name") if isinstance(doc, dict) else None
+
+
 def matches(prof: dict, d: Path) -> bool:
     present = [d / m for m in prof.get("detect") or [] if (d / m).is_file()]
     if not present:
+        return False
+    name = prof.get("detect_name")
+    if name and not any(json_name(p) == name for p in present):
         return False
     rx = prof.get("detect_regex")
     return not rx or any(re.search(rx, p.read_text(errors="ignore"), re.M) for p in present)
@@ -319,10 +337,10 @@ def resolve(repo: Path, affects=(), candidate=None) -> str:
     profiles = all_profiles(candidate)
     markers = {m for _, _, p in profiles for m in p.get("detect") or []}
     d = package_dir(repo, list(affects), markers)
-    hits = [(bool(p.get("detect_regex")), origin == "native", name) for name, origin, p in profiles if matches(p, d)]
+    hits = [(narrowed(p), origin == "native", name) for name, origin, p in profiles if matches(p, d)]
     if not hits and d != repo:
         d = repo
-        hits = [(bool(p.get("detect_regex")), origin == "native", name) for name, origin, p in profiles if matches(p, d)]
+        hits = [(narrowed(p), origin == "native", name) for name, origin, p in profiles if matches(p, d)]
     if not hits:
         raise NoProfile(f"nenhum profile reconhece {d}")
     best = max((h[0], h[1]) for h in hits)

@@ -38,24 +38,24 @@ def affects_of(repo: Path, target: Path) -> list:
 
 
 def identity(marker: str, text: str):
-    """(identity, regex matching it in the marker) so the profile applies to this package alone."""
+    """(identity, the profile field matching it) so the profile applies to this package alone."""
     if marker.endswith(".json"):
         try:
             name = json.loads(text).get("name")
         except (ValueError, AttributeError):
             name = None
-        return (name, rf'"name"\s*:\s*"{re.escape(name)}"') if isinstance(name, str) and name else None
+        return (name, {"detect_name": name}) if isinstance(name, str) and name else None
     if marker == "go.mod":
         m = re.search(r"^module\s+(\S+)", text, re.M)
-        return (m[1], rf"^module\s+{re.escape(m[1])}(\s+//.*)?\s*$") if m else None
+        return (m[1], {"detect_regex": rf"^module\s+{re.escape(m[1])}(\s+//.*)?\s*$"}) if m else None
     if marker == "pubspec.yaml":
         m = re.search(r"^name:\s*([A-Za-z0-9_]+)", text, re.M)
-        return (m[1], rf"^name:\s*{re.escape(m[1])}\s*(#.*)?$") if m else None
+        return (m[1], {"detect_regex": rf"^name:\s*{re.escape(m[1])}\s*(#.*)?$"}) if m else None
     for section in re.split(r"^(?=\[)", text, flags=re.M):
         if section.startswith(("[project]", "[package]", "[tool.poetry]")):
             m = re.search(r"""^name\s*=\s*["']([^"']+)["']""", section, re.M)
             if m:
-                return m[1], rf"""^name\s*=\s*["']{re.escape(m[1])}["']"""
+                return m[1], {"detect_regex": rf"""^name\s*=\s*["']{re.escape(m[1])}["']"""}
     return None
 
 
@@ -77,12 +77,12 @@ def build_profile(target: Path, draft) -> dict:
     found = identity(marker, (target / marker).read_text(errors="ignore"))
     if not found or not profile_name(found[0]):
         raise SetupError(f"{marker} não declara um nome que distinga este projeto: o profile valeria para outros repos")
-    ident, regex = found
+    ident, detect = found
     analyze = draft.get("analyze")
     if isinstance(analyze, dict):
         analyze = dict(analyze, parser="exit_code")
     prof = {
-        "name": profile_name(ident), "detect": [marker], "detect_regex": regex,
+        "name": profile_name(ident), "detect": [marker], **detect,
         "source_ext": draft.get("source_ext"), "generated_suffixes": draft.get("generated_suffixes"),
         "setup": draft.get("setup"), "analyze": analyze, "test": draft.get("test"), "probes": draft.get("probes"),
         "g1_task_reviewer": "general-purpose", "g1_reviewers": REVIEWERS, "g2_agent": "general-purpose",
