@@ -264,3 +264,11 @@ test('G1 gets the diff files and matched ADRs precomputed; a failed lookup leave
   await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }]), agent, exec: broken })
   assert.match(prompts['g1:T1#1'], /ADRs relevantes: rode `python3 .*adr-index\.py match/)
 })
+
+test('G0 asks for the red proof, with the exemption reason quoted when the task has one', async () => {
+  const { agent } = mockAgent(() => pass('G1'))
+  const cmds = {}
+  await implement({ args: baseArgs([{ id: 'T1', complexity: 'S' }, { id: 'T2', complexity: 'S', red_exempt: "move d'arquivo" }]), agent, exec: execVia(agent, cmds) })
+  assert.match(cmds['g0:T1#1'], / --red$/)
+  assert.ok(cmds['g0:T2#1'].endsWith(` --red --red-exempt 'move d'\\''arquivo'`), cmds['g0:T2#1'])
+})

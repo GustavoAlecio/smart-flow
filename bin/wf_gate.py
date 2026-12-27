@@ -251,6 +251,8 @@ def tasks_check(items: list, repo=None) -> list:
             err(tid, "MISSING_FIELD", "`affects` precisa listar os paths/globs que a task toca")
         if not isinstance(t.get("tests"), list):
             err(tid, "MISSING_FIELD", "`tests` precisa ser lista (vazia quando não há teste aplicável)")
+        if "red_exempt" in t and not (isinstance(t["red_exempt"], str) and t["red_exempt"].strip()):
+            err(tid, "RED_EXEMPT_REASON", "`red_exempt` precisa dizer por que o teste novo pode passar no código anterior; sem motivo, remova o campo")
         desc = str(t.get("description") or "")
         pos = [desc.find(b) for b in BLOCKS]
         if any(p < 0 for p in pos) or pos != sorted(pos):

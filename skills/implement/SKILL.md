@@ -62,7 +62,7 @@ Write the args with **Write** to `$RUN_DIR/args.json` and run in the background 
 {"project_path": "<PROJECT_PATH>", "workflow_dir": "<WF_DIR>", "run_dir": "<RUN_DIR>",
  "stack_name": "flutter", "stack": {"...": "the profile"}, "checkpoint": "<exec.checkpoint>",
  "plan_path": "<WF_DIR>/plan.md", "spec_path": "<WF_DIR>/spec.md", "lessons_path": "<when present>",
- "tasks": ["every item not done, in tasks.md order, with id/title/description/complexity/risk/tier0/tier/attempts/tests/affects"],
+ "tasks": ["every item not done, in tasks.md order, with id/title/description/complexity/risk/tier0/tier/attempts/tests/affects and red_exempt when present"],
  "max_attempts": 5, "per_tier": 2}
 ```
 

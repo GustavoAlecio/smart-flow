@@ -3,22 +3,26 @@
 G0 — deterministic gate (format, codegen, analyze, task tests). No LLM judgment.
 
   gate_g0.py --repo R --stack flutter --checkpoint TREE [--tests a,b] [--run-dir D --task T --attempt N --tier X]
-             [--no-fix] [--suite]
+             [--no-fix] [--suite] [--red [--red-exempt REASON]]
 
 Prints a verdict JSON (same shape the LLM gates return) plus `snapshot`: the tree after autofix,
 which becomes the next task's checkpoint when this attempt passes.
+
+--red also requires at least one of the task's new or changed tests to fail on the code before the task (see red_proof).
 """
 import argparse
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import stacks  # noqa: E402
+from wf_gate import is_test, resolve_ref  # noqa: E402
 
 BIN = Path.home() / ".claude" / "smart-flow" / "bin"
 STACKS = Path.home() / ".claude" / "smart-flow" / "stacks"
@@ -170,6 +174,86 @@ def parse_exit_code(stdout, root, repo, sev_map):
 PARSERS = {"exit_code": parse_exit_code, "dart_machine": parse_dart_machine, "golangci_json": parse_golangci_json, "ruff_json": parse_ruff_json}
 
 
+def red_marker(repo):
+    p = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-path", "smart-flow-red.json"], capture_output=True, text=True, check=True)
+    return repo / p.stdout.strip()
+
+
+def red_proof(repo, base, changed, runs, prefix, env, markers, prof, exempt):
+    """Runs the tests this task added or changed against the production code of the checkpoint: at least one
+    must fail there. The others may pass, since a test can also guard behaviour the task has to preserve.
+
+    In place, because a separate worktree has no dependencies or generated code. Manifests and assets stay as they are,
+    or the package manager would rewrite its lock files. A test that no longer compiles counts as failing.
+    """
+    mapped = {t for files, _ in runs for t in files}
+    support = lambda p: p in mapped or is_test(p) or Path(p).name == "conftest.py"
+    prod = [p for p in changed if any(p.endswith(e) for e in prof["source_ext"]) and not support(p)]
+    units = []
+    for files, cmd in runs:
+        for root, rel in group([f for f in files if f in changed], repo, markers).items():
+            by = {}
+            for f in rel:
+                by.setdefault(str(Path(f).parent) if "{pkgs}" in cmd else f, []).append(f)
+            units += [(root, fs, cmd) for fs in by.values()]
+    if not units:
+        return [], ["red proof: no test added or changed"] if mapped else []
+    if not prod:
+        return [], ["red proof: not applicable, no production code changed"]
+
+    in_base = lambda p: subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{base}:{p}"], capture_output=True).returncode == 0
+    path = lambda root, f: str((root / f).relative_to(repo))
+    current = checkpoint("create", str(repo)).strip()
+    marker = red_marker(repo)
+    marker.write_text(json.dumps({"tree": current, "paths": prod}))
+
+    def stop(signum, _frame):
+        sys.exit(128 + signum)
+
+    # The runner stops a step with SIGTERM, whose default action skips `finally` and would leave the old code in place.
+    previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGINT)}
+    codes = []
+    try:
+        checkpoint("restore", str(repo), base, *prod)
+        # Same size and same second would let Python reuse bytecode of the other version of a file.
+        red_env = {**env, "PYTHONDONTWRITEBYTECODE": "1"}
+        for root, files, cmd in units:
+            codes.append(sh(expand(cmd, files, prefix), root, env=red_env)[0])
+    finally:
+        for s in previous:
+            signal.signal(s, signal.SIG_IGN)
+        checkpoint("restore", str(repo), current, *prod)
+        if checkpoint("create", str(repo)).strip() != current:
+            # A test run may write files of its own; only the reverted code has to be back.
+            left = set(checkpoint("changed", str(repo), current).splitlines()) & set(prod)
+            if left:
+                raise RuntimeError(f"red proof could not restore {', '.join(sorted(left))}; tree {current}")
+        marker.unlink()
+        for s, h in previous.items():
+            signal.signal(s, h)
+
+    findings, evidence = [], []
+    any_red = any(c not in (0, 124, 127) for c in codes)
+    only_new_code = not any(in_base(p) for p in prod)
+    for (root, files, _), code in zip(units, codes):
+        names = [path(root, f) for f in files]
+        if code in (124, 127):
+            evidence.append(f"RED INCONCLUSIVE: {', '.join(names)} did not finish on the previous code (exit {code})")
+        elif code:
+            evidence.append(f"red proof: {', '.join(names)} fails on the previous code"
+                            + (" (weak: the task only adds files, so any test of them fails there)" if only_new_code else ""))
+        else:
+            findings.append({
+                "id": "G0-RED-MISSING", "severity": "minor" if exempt or any_red else "major", "file": names[0], "line": 0,
+                "rule_ref": "red_proof",
+                "message": f"{', '.join(names)} also passes on the code before this task, so it does not prove the change. "
+                           + (f"Exempt: {exempt}" if exempt else "Another test of the task does." if any_red else
+                              "Assert the behaviour the task adds or fixes; do not change production code to force a failure. "
+                              "If the task preserves behaviour (a refactor), stop as blocked: it needs `red_exempt` in the task."),
+            })
+    return findings, evidence
+
+
 def main(argv=None, profile=None):
     """`profile` is for stack-validate.py alone, in process: no flag or env lets a run skip the validation."""
     ap = argparse.ArgumentParser()
@@ -185,9 +269,16 @@ def main(argv=None, profile=None):
     # verify judges a fixed revision: it must not rewrite the tree, and it runs whole packages, not only mapped tests.
     ap.add_argument("--no-fix", action="store_true", help="skip autofix and codegen")
     ap.add_argument("--suite", action="store_true", help="also run the test suite of every package with changed source")
+    ap.add_argument("--red", action="store_true", help="at least one new or changed test of the task must fail on the checkpoint's code")
+    ap.add_argument("--red-exempt", default="", help="why the new tests may pass there: reported, does not block")
     a = ap.parse_args(argv)
 
     repo = Path(a.repo).resolve()
+    if a.red and red_marker(repo).exists():
+        left = json.loads(red_marker(repo).read_text())
+        print(f"gate_g0: a red proof was killed and the tree may hold the previous code. Restore it with `{BIN}/wf-checkpoint.sh restore "
+              f"{repo} {left['tree']} {' '.join(left['paths'])}` and delete {red_marker(repo)}", file=sys.stderr)
+        sys.exit(3)
     if profile is None:
         try:
             prof = stacks.effective(a.stack, a.profile)[0]
@@ -304,7 +395,13 @@ def main(argv=None, profile=None):
         else:
             evidence.append(f"suite pass: {rel}")
 
-    verdict ="fail" if any(f["severity"] in BLOCKING for f in findings) else "pass"
+    # Only green tests have a red to prove, and a failing attempt should not pay for a second run.
+    if a.red and not any(f["severity"] in BLOCKING for f in findings):
+        red_findings, red_evidence = red_proof(repo, resolve_ref(a.checkpoint), changed, runs, prefix, env, markers, prof, a.red_exempt.strip())
+        findings += red_findings
+        evidence += red_evidence
+
+    verdict = "fail" if any(f["severity"] in BLOCKING for f in findings) else "pass"
     snapshot = checkpoint("create", str(repo)).strip()
     if a.run_dir and a.task:
         ref = Path(a.run_dir) / "checkpoints" / f"{a.task}.tree"

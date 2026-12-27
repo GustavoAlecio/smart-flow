@@ -59,7 +59,7 @@ An implementer that finds the plan infeasible stops the run as `backtrack`. When
 
 | Gate | When | What | Who judges |
 |---|---|---|---|
-| **G0** | every attempt | autofix format, run codegen when `part` files are involved, analyze the changed files (their packages for Go), run the task's tests (one flaky retry on Flutter and Dart, none on Go and Python) | `bin/gate_g0.py`, run as a command; no model sits between the gate and the ladder |
+| **G0** | every attempt | autofix format, run codegen when `part` files are involved, analyze the changed files (their packages for Go), run the task's tests (one flaky retry on Flutter and Dart, none on Go and Python), then the red proof | `bin/gate_g0.py`, run as a command; no model sits between the gate and the ladder |
 | **G1** (task) | G0 passed | the task diff against `.claude/rules/`, matching ADRs, the plan and `CLAUDE.md` | the stack's `g1_task_reviewer` agent |
 | **Static** (cycle) | `/verify` | `gate_g0.py --no-fix --suite` on the whole cycle: analyze of the diff, the mapped tests and the suite of every touched package, without rewriting the tree | stack `analyze` / `test` |
 | **G1** (cycle) | `/verify` | conformance with the plan's approved map and decisions (`plan-contract.py`), plus cross-task problems, one agent per reviewer in the stack profile | `g1_reviewers` |
@@ -70,6 +70,8 @@ Verify runs in steps, and each runs only on a tree the steps before it accepted:
 The verify outcome is decided by code (`decide` in `smart-verify.js`), never by an agent, and fails closed: `verified` needs the static step at `pass`, every G1 reviewer at `pass`, G2 at `pass`, at least one criterion PASS with evidence, no FAIL/PARTIAL/UNTESTABLE criterion and no open `critical`/`major` finding. Anything else is `unverified` (or `blocked` when a gate did not run) with a `reason_code` (`STATIC_FAIL`, `G1_PENDING`, `RUNTIME_BUILD_FAIL`, `G2_PENDING`, `G2_FAIL`, `CRITERIA_FAILED`, `CRITERIA_UNTESTED`, `NO_CRITERIA`, `QA_SKIPPED`, `G2_INCONCLUSIVE`, `G2_MALFORMED`, …). `skip_g2` is always `unverified`. `wf-event.py persist` pins the result to the tree it judged (`revision_start` vs. the tree at persist); a tree that moved is `REVISION_CHANGED`.
 
 `/complete` and `archive-cycle.sh completed` both run `wf_gate.py complete-check`: the last verify must be `verified` for the tree on disk (re-derived from the raw gate report), or a human must have accepted that exact tree with `wf_gate.py accept-unverified --reason … --risk …`, confirmed in a macOS dialog. The record is kept in `exec.override` and `overrides.jsonl` and archived with `human_override: true`; it never turns into `verified`. An agent with shell access can still write `exec.override` by hand: the dialog stops an agent from approving through the tool, not from forging the file.
+
+**Red proof.** Once a task's tests pass, `gate_g0.py --red` puts the task's production files back to the checkpoint, runs the test files the task added or changed, and restores the tree. At least one must fail there. When none does, each is a `major` `G0-RED-MISSING`; when one does, those that pass are `minor`, since a test may guard behaviour the task preserves. Tasks that touch no production code skip it, and `red_exempt: "<reason>"` (a refactor, or a verify re-entry) makes the finding `minor`. Limits: a test that no longer compiles counts as failing, so a task that only adds files gets a weak proof, marked as such in the evidence; and Go runs whole packages, so another failing test of the package counts as red. It is not run in `/verify`.
 
 `/tasks` and `/implement` run `wf_gate.py tasks-check`, which rejects plans G0 cannot approve by construction: a Red-only task (ends with failing tests, or only writes a test a later task makes pass), a test no task creates, dependencies on later tasks, missing task fields.
 
@@ -135,7 +137,7 @@ Unconditional stops (a blocking challenge, `backtrack`, `blocked`, an existing b
   "analyze": { "cmd": ["dart", "analyze", "--format=machine", "{files}"], "parser": "dart_machine" },
   "test": { "cmd": ["flutter", "test", "{files}"], "flaky_retries": 1 },
   "g1_task_reviewer": "flutter-architecture",
-  "g1_reviewers": ["flutter-architecture", "flutter-correctness", "dart-correctness"],
+  "g1_reviewers": ["flutter-architecture", "flutter-correctness", "dart-correctness", "sf-testing"],
   "g2_agent": "qa-flutter",
   "g2_device": "auto"
 }

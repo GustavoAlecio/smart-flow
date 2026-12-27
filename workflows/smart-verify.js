@@ -347,6 +347,8 @@ async function reenter(failing, round) {
   const reentry = tasks.filter(t => byTask.has(t.id)).map(t => ({
     ...t,
     title: `${t.title} (correção verify r${round})`,
+    // A finding may ask for a refactor or a clearer test, which legitimately passes on the code before the fix.
+    red_exempt: t.red_exempt || `correção do verify r${round}`,
     feedback: { mode: 'fix_in_place', findings: byTask.get(t.id) },
   }))
   if (unmapped.length) {
@@ -358,6 +360,7 @@ async function reenter(failing, round) {
       risk: 'high',
       affects: [...new Set(unmapped.map(f => f.file))],
       tests: [],
+      red_exempt: `correção do verify r${round}`,
       feedback: { mode: 'fix_in_place', findings: unmapped },
     })
   }

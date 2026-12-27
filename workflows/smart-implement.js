@@ -4,7 +4,7 @@ export const meta = {
   whenToUse: 'Invocado pela skill /implement (e pelo smart-verify na reentrada). Não chamar direto sem args.',
   phases: [
     { title: 'Implement', detail: 'dev-implementer no tier corrente' },
-    { title: 'G0', detail: 'format, codegen, analyze, testes da task (determinístico)' },
+    { title: 'G0', detail: 'format, codegen, analyze, testes da task e prova de Red (determinístico)' },
     { title: 'G1', detail: 'review arquitetural do diff da task' },
     { title: 'Ops', detail: 'rollback de checkpoint na escalada' },
     { title: 'Diagnose', detail: 'ToT: 3 hipóteses independentes quando a escada esgota' },
@@ -22,6 +22,7 @@ const BIN = '~/.claude/smart-flow/bin'
 
 // The workflow writes the live event stream itself: it already holds every field, an agent would spend a turn on it and could forget.
 const event = (label, f) => exec(`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} ${Object.entries(f).filter(([, v]) => v != null).map(([k, v]) => `--${k} '${v}'`).join(' ')}`, { label: `event:${label}`, phase: 'Ops' })
+const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`
 const atLeast = (floor, tier) => (RANK[tier] >= RANK[floor] ? tier : floor)
 const nextTier = t => LADDER[RANK[t] + 1] || 'human'
 const fkey = f => `${f.gate || ''}:${f.file || ''}:${f.rule_ref || f.id || ''}`
@@ -152,6 +153,7 @@ function devPrompt(task, tier, attempt, feedback) {
 Tentativa ${attempt}, tier ${tier}.
 
 Implemente SOMENTE esta task, seguindo o plano. Crie os testes listados se ainda não existirem.
+- Ao menos um teste novo ou alterado precisa falhar no código anterior à task: o G0 reverte a produção e confere. Teste que protege comportamento preservado pode passar lá. ${task.red_exempt ? `Esta task está isenta: ${task.red_exempt}` : 'Se a task preserva comportamento (refactor) e isso é impossível, devolva "blocked" pedindo red_exempt.'}
 - Não commite, não faça stash, não mude de branch.
 - Não rode format/analyze como gate final: o G0 roda depois de você, de forma determinística.
 - Se o plano for inviável para esta task (contrato inexistente, premissa falsa), pare e devolva status "blocked" com blocked_reason concreto — não force.
@@ -220,7 +222,7 @@ for (const task of A.tasks || []) {
     if (lastDev.status === 'blocked') { outcome = { status: 'backtrack', reason: lastDev.blocked_reason }; break }
 
     const g0 = await step('g0', task, attempts, tier, async () => {
-      const r = await exec(`python3 ${BIN}/gate_g0.py --repo ${A.project_path} --stack ${A.stack_name} --checkpoint ${cp} --tests "${(task.tests || []).join(',')}" --run-dir ${A.run_dir} --task ${task.id} --attempt ${attempts} --tier ${tier} --profile ${A.run_dir}/stack.json`,
+      const r = await exec(`python3 ${BIN}/gate_g0.py --repo ${A.project_path} --stack ${A.stack_name} --checkpoint ${cp} --tests "${(task.tests || []).join(',')}" --run-dir ${A.run_dir} --task ${task.id} --attempt ${attempts} --tier ${tier} --profile ${A.run_dir}/stack.json --red${task.red_exempt ? ` --red-exempt ${q(task.red_exempt)}` : ''}`,
         { label: `g0:${task.id}#${attempts}`, phase: 'G0' })
       if (r.code !== 0) throw new Error(`gate_g0 exit ${r.code}: ${r.stderr.slice(-300)}`)
       return JSON.parse(r.stdout.trim().split('\n').pop())

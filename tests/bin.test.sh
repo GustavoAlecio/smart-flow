@@ -1654,6 +1654,49 @@ JSON
 HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --tests pkg/p_test.x,pkg/t_test.x --profile "$T/profile.json" --no-fix --suite >/dev/null
 [ "$(sort "$T/calls.log" | tr '\n' '|')" = "|t_test.x --tag|" ] || fail "gate_g0 --suite still runs tagged mapped tests: $(cat "$T/calls.log")"
 
+echo "- gate_g0 --red: one test of the task must fail on the previous code, and the tree always comes back"
+T=$(tmp); git -C "$T" init -q; mkdir -p "$T/test"
+touch "$T/mark"; echo old > "$T/a.x"; echo 'grep -q old a.x' > "$T/test/old_test.x"
+git -C "$T" add .; git -C "$T" -c user.email=t@t -c user.name=t commit -qm init
+CP=$("$BIN/wf-checkpoint.sh" create "$T")
+cat > "$T.json" <<'JSON'
+{"detect": ["mark"], "source_ext": [".x"], "generated_suffixes": [],
+ "analyze": {"cmd": ["true"], "parser": "dart_machine", "severity_map": {}},
+ "test": {"cmd": ["sh", "-c", "for f; do sh $f || exit 1; done", "t", "{files}"]}}
+JSON
+red() { HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --red "$@"; }
+expect() { python3 -c "
+import json,sys; r=json.loads(sys.argv[1]); got=[(f['severity'], f['file']) for f in r['findings'] if f['id']=='G0-RED-MISSING']
+assert (r['verdict'], got)==(sys.argv[2], json.loads(sys.argv[3], object_hook=None) and [tuple(x) for x in json.loads(sys.argv[3])]), r
+assert sys.argv[4] in ' | '.join(r['evidence']), r['evidence']" "$1" "$2" "$3" "$4" || fail "red proof: $5"; }
+echo new > "$T/a.x"; echo 'grep -q new a.x' > "$T/test/good_test.x"; echo 'test -f a.x' > "$T/test/empty_test.x"
+BEFORE=$("$BIN/wf-checkpoint.sh" create "$T")
+expect "$(red --tests test/good_test.x)" pass '[]' 'test/good_test.x fails on the previous code' "a test of the change is accepted"
+expect "$(red --tests test/empty_test.x)" fail '[["major","test/empty_test.x"]]' '' "a task whose only new test proves nothing blocks"
+expect "$(red --tests test/good_test.x,test/empty_test.x)" pass '[["minor","test/empty_test.x"]]' 'good_test.x fails' "a new test of preserved behaviour next to a red one does not block"
+expect "$(red --tests test/empty_test.x --red-exempt refactor)" pass '[["minor","test/empty_test.x"]]' '' "an exemption is reported, not blocked"
+echo 'test -f mark' > "$T/test/old_test.x"
+expect "$(red --tests test/old_test.x)" fail '[["major","test/old_test.x"]]' '' "a changed test counts as a new one"
+expect "$(red --tests test/old_test.x,test/good_test.x)" pass '[["minor","test/old_test.x"]]' '' "a changed test next to a red one does not block"
+git -C "$T" checkout -q -- test/old_test.x
+[ "$("$BIN/wf-checkpoint.sh" create "$T")" = "$BEFORE" ] || fail "red proof changed the tree"
+echo old > "$T/a.x"
+expect "$(red --tests test/empty_test.x)" pass '[]' 'not applicable' "a test-only task has nothing to revert"
+echo n > "$T/n.x"; echo 'test -f n.x' > "$T/test/n_test.x"
+expect "$(red --tests test/n_test.x)" pass '[]' 'weak' "a task that only adds files is marked weak"
+rm "$T/n.x" "$T/test/n_test.x"; echo new > "$T/a.x"
+echo 'grep -q new a.x || { touch ../'"$(basename "$T")"'.on; sleep 20; }' > "$T/test/slow_test.x"
+BEFORE=$("$BIN/wf-checkpoint.sh" create "$T")
+HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --red --tests test/slow_test.x >/dev/null 2>&1 & PID=$!
+for _ in $(seq 100); do [ -e "$T.on" ] && break; sleep 0.1; done
+[ "$(cat "$T/a.x")" = old ] || fail "red proof did not run on the previous code"
+kill -TERM $PID; wait $PID && fail "a killed gate must not exit 0"
+[ "$("$BIN/wf-checkpoint.sh" create "$T")" = "$BEFORE" ] || fail "SIGTERM left the previous code in the tree"
+[ ! -e "$T/.git/smart-flow-red.json" ] || fail "red marker left behind"
+echo '{"tree":"abc","paths":["a.x"]}' > "$T/.git/smart-flow-red.json"
+rc=0; ERR=$(red --tests test/good_test.x 2>&1 >/dev/null) || rc=$?
+[ "$rc" = 3 ] && echo "$ERR" | grep -q "restore .* abc a.x" || fail "a leftover marker must stop the gate: $rc $ERR"
+
 echo "- g2-launch: an app that never prints a DTD address is an environment failure, and stop is idempotent"
 T=$(tmp)
 cat > "$T/flutter" <<'SH'
@@ -2060,14 +2103,14 @@ items = [
   {**b, "id": "T1", "title": "Teste do LoginBloc", "description": D("- teste escrito"), "affects": ["test/login_bloc_test.dart"], "tests": ["test/login_bloc_test.dart"]},
   {**b, "id": "T2", "title": "LoginBloc", "description": D("- teste passa"), "affects": ["lib/login_bloc.dart"], "tests": ["test/login_bloc_test.dart"], "depends_on": ["T1"]},
   {**b, "id": "T3", "title": "Validação", "description": D("- testes falhando aguardando implementação"), "affects": ["lib/v.dart", "test/v_test.dart"], "tests": ["test/v_test.dart"]},
-  {**b, "id": "T4", "title": "Repo", "description": D("- ok"), "affects": ["lib/r.dart"], "tests": ["test/ghost_test.dart"], "depends_on": ["T9"]},
+  {**b, "id": "T4", "title": "Repo", "description": D("- ok"), "affects": ["lib/r.dart"], "tests": ["test/ghost_test.dart"], "depends_on": ["T9"], "red_exempt": " "},
 ]
 json.dump({"tasks": {"items": items}}, open(sys.argv[1] + "/current.json", "w"))
 PY
 out=$(tc) && fail "AC-09: Red-only plan must be rejected"
 python3 -c "
 import json,sys; e={(x['task'],x['code']) for x in json.loads(sys.argv[1])['errors']}
-want={('T1','RED_ONLY'),('T3','RED_ONLY'),('T4','TEST_NOT_PRODUCED'),('T4','BAD_DEPENDENCY')}
+want={('T1','RED_ONLY'),('T3','RED_ONLY'),('T4','TEST_NOT_PRODUCED'),('T4','BAD_DEPENDENCY'),('T4','RED_EXEMPT_REASON')}
 assert e==want, e" "$out" || fail "AC-09 errors: $out"
 python3 - "$TW" <<'PY'
 import json, sys
