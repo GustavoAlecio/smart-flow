@@ -14,6 +14,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -28,6 +29,8 @@ BIN = Path.home() / ".claude" / "smart-flow" / "bin"
 STACKS = Path.home() / ".claude" / "smart-flow" / "stacks"
 BLOCKING = {"critical", "major"}
 TAIL = 4000
+RED_TIMEOUT = 300
+NO_ANSWER = (124, 127)  # sh() codes for a timeout and a missing command
 
 
 def sh(cmd, cwd, timeout=900, env=None):
@@ -205,49 +208,55 @@ def red_proof(repo, base, changed, runs, prefix, env, markers, prof, exempt):
     path = lambda root, f: str((root / f).relative_to(repo))
     current = checkpoint("create", str(repo)).strip()
     marker = red_marker(repo)
-    marker.write_text(json.dumps({"tree": current, "paths": prod}))
+    undo = shlex.join([str(BIN / "wf-checkpoint.sh"), "restore", str(repo), current, *prod])
+    marker.write_text(json.dumps({"tree": current, "paths": prod, "restore": f"{undo} && rm {shlex.quote(str(marker))}"}))
 
     def stop(signum, _frame):
         sys.exit(128 + signum)
 
-    # The runner stops a step with SIGTERM, whose default action skips `finally` and would leave the old code in place.
-    previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGINT)}
+    # The runner stops a step with SIGTERM, and a closed terminal sends SIGHUP; their default action skips `finally` and would leave the old code in place.
+    previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
     codes = []
     try:
         checkpoint("restore", str(repo), base, *prod)
         # Same size and same second would let Python reuse bytecode of the other version of a file.
         red_env = {**env, "PYTHONDONTWRITEBYTECODE": "1"}
         for root, files, cmd in units:
-            codes.append(sh(expand(cmd, files, prefix), root, env=red_env)[0])
+            codes.append(sh(expand(cmd, files, prefix), root, timeout=RED_TIMEOUT, env=red_env)[0])
     finally:
         for s in previous:
             signal.signal(s, signal.SIG_IGN)
         checkpoint("restore", str(repo), current, *prod)
-        if checkpoint("create", str(repo)).strip() != current:
-            # A test run may write files of its own; only the reverted code has to be back.
-            left = set(checkpoint("changed", str(repo), current).splitlines()) & set(prod)
-            if left:
-                raise RuntimeError(f"red proof could not restore {', '.join(sorted(left))}; tree {current}")
+        # A failing run writes next to the tests (golden diffs, snapshots); the next checkpoint would take that for the task's work.
+        litter = [p for p in checkpoint("changed", str(repo), current).splitlines() if support(p)]
+        if litter:
+            checkpoint("restore", str(repo), current, *litter)
+        left = set(checkpoint("changed", str(repo), current).splitlines()) & set(prod)
+        if left:
+            raise RuntimeError(f"red proof could not restore {', '.join(sorted(left))}; tree {current}")
         marker.unlink()
         for s, h in previous.items():
             signal.signal(s, h)
 
     findings, evidence = [], []
-    any_red = any(c not in (0, 124, 127) for c in codes)
+    any_red = any(c not in (0, *NO_ANSWER) for c in codes)
+    # A test that hangs without the change may well be the proof: not enough to accept it, nor to fail the task.
+    unknown = any(c in NO_ANSWER for c in codes)
     only_new_code = not any(in_base(p) for p in prod)
     for (root, files, _), code in zip(units, codes):
         names = [path(root, f) for f in files]
-        if code in (124, 127):
+        if code in NO_ANSWER:
             evidence.append(f"RED INCONCLUSIVE: {', '.join(names)} did not finish on the previous code (exit {code})")
         elif code:
             evidence.append(f"red proof: {', '.join(names)} fails on the previous code"
                             + (" (weak: the task only adds files, so any test of them fails there)" if only_new_code else ""))
         else:
             findings.append({
-                "id": "G0-RED-MISSING", "severity": "minor" if exempt or any_red else "major", "file": names[0], "line": 0,
+                "id": "G0-RED-MISSING", "severity": "minor" if exempt or any_red or unknown else "major", "file": names[0], "line": 0,
                 "rule_ref": "red_proof",
                 "message": f"{', '.join(names)} also passes on the code before this task, so it does not prove the change. "
                            + (f"Exempt: {exempt}" if exempt else "Another test of the task does." if any_red else
+                              "Another test of the task gave no answer there." if unknown else
                               "Assert the behaviour the task adds or fixes; do not change production code to force a failure. "
                               "If the task preserves behaviour (a refactor), stop as blocked: it needs `red_exempt` in the task."),
             })
@@ -274,10 +283,9 @@ def main(argv=None, profile=None):
     a = ap.parse_args(argv)
 
     repo = Path(a.repo).resolve()
-    if a.red and red_marker(repo).exists():
-        left = json.loads(red_marker(repo).read_text())
-        print(f"gate_g0: a red proof was killed and the tree may hold the previous code. Restore it with `{BIN}/wf-checkpoint.sh restore "
-              f"{repo} {left['tree']} {' '.join(left['paths'])}` and delete {red_marker(repo)}", file=sys.stderr)
+    if red_marker(repo).exists():
+        print(f"gate_g0: a killed red proof may have left the previous code in the tree. Run the `restore` command in {red_marker(repo)}",
+              file=sys.stderr)
         sys.exit(3)
     if profile is None:
         try:

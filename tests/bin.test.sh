@@ -28,10 +28,15 @@ mkdir -p "$T/macos"; echo pod > "$T/macos/Podfile"; echo keep >> "$T/a.txt"
 git -C "$T" checkout -q -- a.txt
 
 echo "- wf-checkpoint: a same-size edit in the second the index was written is not missed"
-T=$(tmp); git -C "$T" init -q; echo 1 > "$T/a.txt"; git -C "$T" add .; git -C "$T" -c user.email=t@t -c user.name=t commit -qm init
-CP=$(git -C "$T" rev-parse 'HEAD^{tree}')
-touch -r "$T/a.txt" "$T/.ref"; echo 2 > "$T/a.txt"; touch -r "$T/.ref" "$T/a.txt" "$T/.git/index"; rm "$T/.ref"; sleep 1.1
-[ "$("$BIN/wf-checkpoint.sh" changed "$T" "$CP")" = a.txt ] || fail "same-size edit missed"
+TC=$(tmp); git -C "$TC" init -q; echo 1 > "$TC/a.txt"; git -C "$TC" add .; git -C "$TC" -c user.email=t@t -c user.name=t commit -qm init
+CPC=$(git -C "$TC" rev-parse 'HEAD^{tree}')
+touch -r "$TC/a.txt" "$TC/.ref"; echo 2 > "$TC/a.txt"; touch -r "$TC/.ref" "$TC/a.txt" "$TC/.git/index"; rm "$TC/.ref"; sleep 1.1
+[ "$("$BIN/wf-checkpoint.sh" changed "$TC" "$CPC")" = a.txt ] || fail "same-size edit missed"
+
+echo "- wf-checkpoint: a path with accents is listed as it is and rolled back"
+TC=$(tmp); git -C "$TC" init -q; CPC=$("$BIN/wf-checkpoint.sh" create "$TC"); echo x > "$TC/ação.txt"
+[ "$("$BIN/wf-checkpoint.sh" changed "$TC" "$CPC")" = "ação.txt" ] || fail "accented path is escaped"
+"$BIN/wf-checkpoint.sh" restore "$TC" "$CPC" >/dev/null; [ ! -e "$TC/ação.txt" ] || fail "accented path survived the rollback"
 
 echo "- wf-checkpoint/wf-event: @file refs resolve to the sha gate_g0 wrote"
 REF=$(tmp)/T1.tree; echo "$CP" > "$REF"
@@ -1662,7 +1667,7 @@ CP=$("$BIN/wf-checkpoint.sh" create "$T")
 cat > "$T.json" <<'JSON'
 {"detect": ["mark"], "source_ext": [".x"], "generated_suffixes": [],
  "analyze": {"cmd": ["true"], "parser": "dart_machine", "severity_map": {}},
- "test": {"cmd": ["sh", "-c", "for f; do sh $f || exit 1; done", "t", "{files}"]}}
+ "test": {"cmd": ["sh", "-c", "for f; do sh $f || exit $?; done", "t", "{files}"]}}
 JSON
 red() { HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --red "$@"; }
 expect() { python3 -c "
@@ -1693,9 +1698,19 @@ for _ in $(seq 100); do [ -e "$T.on" ] && break; sleep 0.1; done
 kill -TERM $PID; wait $PID && fail "a killed gate must not exit 0"
 [ "$("$BIN/wf-checkpoint.sh" create "$T")" = "$BEFORE" ] || fail "SIGTERM left the previous code in the tree"
 [ ! -e "$T/.git/smart-flow-red.json" ] || fail "red marker left behind"
-echo '{"tree":"abc","paths":["a.x"]}' > "$T/.git/smart-flow-red.json"
-rc=0; ERR=$(red --tests test/good_test.x 2>&1 >/dev/null) || rc=$?
-[ "$rc" = 3 ] && echo "$ERR" | grep -q "restore .* abc a.x" || fail "a leftover marker must stop the gate: $rc $ERR"
+echo 'grep -q new a.x || { echo x > test/failures.x; exit 1; }' > "$T/test/golden_test.x"
+BEFORE=$("$BIN/wf-checkpoint.sh" create "$T")
+expect "$(red --tests test/golden_test.x)" pass '[]' 'golden_test.x fails' "a failing golden"
+[ "$("$BIN/wf-checkpoint.sh" create "$T")" = "$BEFORE" ] || fail "the red run left files in the tree"
+echo 'grep -q new a.x || exit 124' > "$T/test/hang_test.x"
+expect "$(red --tests test/hang_test.x,test/empty_test.x)" pass '[["minor","test/empty_test.x"]]' 'RED INCONCLUSIVE: test/hang_test.x' "no answer neither proves nor blocks"
+rm -f "$T.on"; HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --red --tests test/slow_test.x >/dev/null 2>&1 & PID=$!
+for _ in $(seq 100); do [ -e "$T.on" ] && break; sleep 0.1; done
+kill -KILL $PID; wait $PID 2>/dev/null || true
+rc=0; ERR=$(HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --no-fix --suite 2>&1 >/dev/null) || rc=$?
+[ "$rc" = 3 ] && echo "$ERR" | grep -q "smart-flow-red.json" || fail "verify must not judge the tree of a killed proof: $rc $ERR"
+bash -c "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['restore'])" "$T/.git/smart-flow-red.json")" >/dev/null
+[ "$(cat "$T/a.x")" = new ] && [ ! -e "$T/.git/smart-flow-red.json" ] || fail "the restore command in the marker"
 
 echo "- g2-launch: an app that never prints a DTD address is an environment failure, and stop is idempotent"
 T=$(tmp)

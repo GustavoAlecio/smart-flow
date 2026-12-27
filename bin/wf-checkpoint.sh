@@ -16,6 +16,8 @@ shift $(( $# < 3 ? $# : 3 ))
 # `@<file>` reads the sha from a file gate_g0.py wrote, so no LLM ever retypes a hash.
 if [ "${TREE#@}" != "$TREE" ]; then TREE="$(tr -d '[:space:]' < "${TREE#@}" 2>/dev/null || true)"; fi
 cd "$REPO"
+# Without this git prints a path with accents quoted and escaped, which matches no file.
+git() { command git -c core.quotePath=false "$@"; }
 
 snapshot() {
     local tmp real
