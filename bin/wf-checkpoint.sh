@@ -21,7 +21,9 @@ snapshot() {
     local tmp real
     tmp="$(mktemp -u)"
     real="$(git rev-parse --git-path index)"
-    [ -f "$real" ] && cp "$real" "$tmp"
+    # -p: git trusts an entry's stat unless the index is as old as the file, so a newer copy hides a same-size edit
+    # made in the second the index was written.
+    [ -f "$real" ] && cp -p "$real" "$tmp"
     GIT_INDEX_FILE="$tmp" git add -A >/dev/null 2>&1
     GIT_INDEX_FILE="$tmp" git write-tree
     rm -f "$tmp"

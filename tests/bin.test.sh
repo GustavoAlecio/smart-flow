@@ -27,6 +27,12 @@ mkdir -p "$T/macos"; echo pod > "$T/macos/Podfile"; echo keep >> "$T/a.txt"
 [ "$(tail -1 "$T/a.txt")" = "keep" ] || fail "a.txt outside the paths was reverted"
 git -C "$T" checkout -q -- a.txt
 
+echo "- wf-checkpoint: a same-size edit in the second the index was written is not missed"
+T=$(tmp); git -C "$T" init -q; echo 1 > "$T/a.txt"; git -C "$T" add .; git -C "$T" -c user.email=t@t -c user.name=t commit -qm init
+CP=$(git -C "$T" rev-parse 'HEAD^{tree}')
+touch -r "$T/a.txt" "$T/.ref"; echo 2 > "$T/a.txt"; touch -r "$T/.ref" "$T/a.txt" "$T/.git/index"; rm "$T/.ref"; sleep 1.1
+[ "$("$BIN/wf-checkpoint.sh" changed "$T" "$CP")" = a.txt ] || fail "same-size edit missed"
+
 echo "- wf-checkpoint/wf-event: @file refs resolve to the sha gate_g0 wrote"
 REF=$(tmp)/T1.tree; echo "$CP" > "$REF"
 echo changed >> "$T/a.txt"
