@@ -1,36 +1,70 @@
-"""The review record (`ata`) of the plan gate drawn as HTML: questions as grids, risks as sequence diagrams,
-containers as a C4 level 2 diagram and one gain/loss card per decision. Text and anchors are escaped here;
-the shape was checked by `wf-report.py brief plan --ata`."""
+"""The plan gate page when there is a review record (`ata`): a three-line verdict, the architecture as diagrams
+(`graph`, `sequence`, `paths`), the user's choices and what gets fixed first; the rest is folded. Text and anchors
+are escaped here; the shape was checked by `wf-report.py brief plan --ata`, which also uses `crossed`."""
 import html
 import re
 
-VERDICT = {"approve": ("ok", "Aprovar"), "conditions": ("mid", "Aprovar com condições"), "reject": ("no", "Não aprovar")}
-DECISION = {"accept": ("ok", "aceitar"), "conditions": ("mid", "com condição"), "reject": ("no", "rejeitar")}
-SEVERITY = {"high": ("no", "grave"), "medium": ("mid", "médio"), "proof": ("mid", "prova")}
+VERDICT = {"approve": "Aprovar", "conditions": "Aprovar com condições", "reject": "Não aprovar"}
+DECISION = {"accept": "aceitar", "conditions": "com condição", "reject": "rejeitar"}
+SEVERITY = {"high": "grave", "medium": "médio", "proof": "falta prova"}
 EVIDENCE = {"read": "lido no código", "suspected": "suspeita", "reproduced": "reproduzido"}
+NODE_STATES = ("new", "changed", "existing", "planned", "risk", "off")
+
+WIDTH, NODE_W, NODE_H, GAP_X, GAP_Y = 680, 166, 56, 81, 54
 
 CSS = """
-:root{--ok:light-dark(#1d7a4a,#54c78a);--okbg:light-dark(#e3f3e9,#173325);--mid:light-dark(#8a5200,#f0b354);--midbg:light-dark(#fbefd8,#3a2d14);--no:light-dark(#b3261e,#ff8077);--nobg:light-dark(#fbe7e5,#3d1d1b)}
-.pill{display:inline-block;border-radius:99px;padding:2px 11px;font-size:13px;font-weight:700}
-.pill.ok{background:var(--okbg);color:var(--ok)}.pill.mid{background:var(--midbg);color:var(--mid)}.pill.no{background:var(--nobg);color:var(--no)}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:22px}
-.stats div{background:var(--soft);border-radius:6px;padding:12px 14px;font-size:14px}.stats b{display:block;font-size:28px;line-height:1.1}
-.ac{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:18px;margin-bottom:14px}
-.ac:target{outline:2.5px solid var(--acc)}.ac p{margin:10px 0 0}
-.hd{display:flex;justify-content:space-between;align-items:start;gap:10px;flex-wrap:wrap;margin-bottom:8px}
-.grid{display:grid;gap:4px;font-size:13px;text-align:center;margin-top:12px;overflow-x:auto}
-.grid span{border-radius:5px;padding:7px 3px}.grid .h{color:var(--mute)}.grid .l{text-align:left;font-weight:700}
-.grid .ok{background:var(--okbg);color:var(--ok);font-weight:700}.grid .bad{background:var(--nobg);color:var(--no);font-weight:700}.grid .flat{background:var(--soft)}
-.rec{border-left:4px solid var(--ok);padding-left:10px}
-.dia{overflow-x:auto}.dia svg{display:block;width:100%;height:auto;min-width:600px;font-family:Inter,system-ui,sans-serif}
-.dia .box{fill:var(--card);stroke:var(--ink);stroke-width:1.2}.dia .box.chg{stroke:var(--acc);stroke-width:3}.dia .box.external{fill:var(--soft);stroke:var(--edge);stroke-dasharray:5 4}
-.dia .head{fill:var(--soft)}.dia .life{stroke:var(--line);stroke-dasharray:4 4}
-.dia .ln{fill:none;stroke:var(--edge);stroke-width:1.5}.dia .ln.dep{stroke-dasharray:5 4}.dia .ln.bad{stroke:var(--no);stroke-width:2.5}
-.dia .tip{fill:var(--edge)}.dia .tip.bad{fill:var(--no)}
-.dia text{fill:var(--ink);font-size:13px}.dia text.b{font-weight:700;font-size:14px}.dia text.m{fill:var(--mute);font-size:12px}.dia text.bad{fill:var(--no);font-weight:700}
-.gl{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}.gl div{border-radius:6px;padding:10px 12px}.gl ul{margin:4px 0 0;padding-left:18px}
-.gl .g{background:var(--okbg)}.gl .p{background:var(--nobg)}
-details.more{margin-top:14px}details.more>summary{cursor:pointer;color:var(--mute);min-height:44px;display:flex;align-items:center}
+:root{--bg:#fbfcfc;--ink:#1f2a2e;--soft:#647378;--line:#d5dee0;--accent:#0f766e;--tint:#eef6f5;--bad:#b4432f;
+--font:"Figtree",ui-sans-serif,system-ui,sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121718;--ink:#dfe7e8;--soft:#8fa0a4;--line:#313d40;--accent:#5eead4;--tint:#16211f;--bad:#f2917c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121718;--ink:#dfe7e8;--soft:#8fa0a4;--line:#313d40;--accent:#5eead4;--tint:#16211f;--bad:#f2917c;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0;min-width:0}
+body{background:var(--bg);color:var(--ink);font:300 16px/1.6 var(--font);padding:56px 20px 88px}
+main{max-width:680px;margin:0 auto}
+h1{font-weight:300;font-size:2rem;line-height:1.2;text-wrap:balance}
+h2{font-weight:400;font-size:1.25rem;margin-bottom:6px;text-wrap:balance}
+h3{font-weight:400;font-size:1.05rem;margin-bottom:10px}
+b,strong{font-weight:500}a{color:inherit}
+code{font:.85em ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.eyebrow{font-size:.85rem;color:var(--accent);margin-bottom:8px}
+.soft,.lede,section>p{color:var(--soft)}.lede{margin-top:10px}
+section{margin-top:72px}
+figure{margin-top:24px;overflow-x:auto}
+svg{display:block;width:100%;min-width:540px;height:auto;font-family:var(--font)}
+.checks{margin-top:28px;border-top:1px solid var(--line)}
+.checks div{display:grid;grid-template-columns:120px 1fr;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.checks dt{color:var(--soft)}.checks dd.bad{color:var(--bad);font-weight:400}.checks dd.ok{color:var(--accent);font-weight:400}
+.ask{margin-top:24px}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.opts div{border:1px solid var(--line);border-radius:8px;padding:12px 16px}
+.opts div.rec{background:var(--tint);border-color:transparent}
+.opts b{display:block}.opts span{color:var(--soft);font-size:.92rem}
+.list{list-style:none}.list>li{padding:12px 0;border-bottom:1px solid var(--line)}.list>li:first-child{border-top:1px solid var(--line)}
+.list small{display:block;color:var(--soft);font-size:.85rem}
+.folds{margin-top:72px}
+details{border-bottom:1px solid var(--line)}.folds>details:first-child{border-top:1px solid var(--line)}
+summary{cursor:pointer;padding:13px 0;color:var(--soft)}
+summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+details>:not(summary){margin-bottom:16px}
+details ul,details ol{padding-left:20px;font-size:.92rem}details li{margin-top:6px}
+.piece summary{color:var(--ink)}.piece .st,.piece .nt{color:var(--soft);margin-right:8px}
+dt{color:var(--soft);font-size:.85rem}dd{margin-bottom:6px}
+.crit li{list-style:none}.crit{padding-left:0}
+:target{background:var(--tint)}
+.t{fill:var(--ink);font-size:14px;font-weight:400}
+.s{fill:var(--soft);font-size:12px;font-weight:400;paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+.s.bad{fill:var(--bad)}
+.b{fill:none;stroke:var(--line);stroke-width:1.2}
+.b.new{stroke:var(--accent);fill:var(--tint)}
+.b.changed{stroke:var(--accent);stroke-width:2}
+.b.planned{stroke:var(--accent);stroke-dasharray:5 4}
+.b.risk{stroke:var(--bad);stroke-width:1.5}
+.b.off{stroke-dasharray:3 4}
+.l{fill:none;stroke:var(--soft);stroke-width:1.1}
+.l.bad{stroke:var(--bad);stroke-width:1.5}
+.tip{fill:var(--soft)}.tip.bad{fill:var(--bad)}
+.life{stroke:var(--line);stroke-width:1;stroke-dasharray:2 5}
+.loop{fill:var(--tint);stroke:none}
+@media (max-width:520px){.opts{grid-template-columns:1fr}.checks div{grid-template-columns:1fr;gap:2px}section,.folds{margin-top:52px}body{padding-top:36px}}
 """
 
 
@@ -42,159 +76,180 @@ def anchor(prefix: str, v) -> str:
     return f"{prefix}-{re.sub(r'[^A-Za-z0-9-]+', '-', str(v)).strip('-') or 'x'}"
 
 
-def pill(kind: str, text: str) -> str:
-    return f'<span class="pill {kind}">{e(text)}</span>'
+def text(x, y, value, cls="t", anchor_="middle") -> str:
+    return f'<text x="{x:.0f}" y="{y:.0f}" class="{cls}" text-anchor="{anchor_}">{e(value)}</text>'
 
 
-def marker(mid: str) -> str:
-    return "".join(f'<marker id="{mid}{k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
-                   f'orient="auto"><path class="tip {k}" d="M0 0L10 5L0 10z"/></marker>' for k in ("", "bad"))
+def box(x, y, w, h, title, note="", state="existing") -> str:
+    cy = y + h / 2 + (-4 if note else 5)
+    out = f'<rect class="b {state}" x="{x:.0f}" y="{y:.0f}" width="{w:.0f}" height="{h}" rx="8"/>'
+    return out + text(x + w / 2, cy, title) + (text(x + w / 2, cy + 17, note, "s") if note else "")
 
 
-def text(x, y, value, cls="", anchor_="middle") -> str:
-    return f'<text x="{x:.0f}" y="{y:.0f}" text-anchor="{anchor_}"{f" class={chr(34)}{cls}{chr(34)}" if cls else ""}>{e(value)}</text>'
+def arrow(points, mid, bad=False) -> str:
+    d = "M" + " L".join(f"{x:.0f} {y:.0f}" for x, y in points)
+    kind = "bad" if bad else ""
+    return f'<path class="l {kind}" d="{d}" marker-end="url(#{mid}{kind})"/>'
 
 
-def sequence_svg(flow: dict, mid: str) -> str:
-    actors, steps = flow["actors"], flow["steps"]
-    width, row = 760, 46
-    gap = width / len(actors)
-    height = 58 + len(steps) * row
-    at = lambda i: gap * i + gap / 2
-    out = [f"<defs>{marker(mid)}</defs>"]
-    for i, name in enumerate(actors):
-        w = min(150, gap - 8)
-        out.append(f'<line class="life" x1="{at(i):.0f}" y1="34" x2="{at(i):.0f}" y2="{height}"/>')
-        out.append(f'<rect class="head" x="{at(i) - w / 2:.0f}" y="4" width="{w:.0f}" height="30" rx="6"/>')
-        out.append(text(at(i), 24, name, "b"))
-    for n, s in enumerate(steps, 1):
-        y = 34 + n * row
-        a, b, bad = s["from"], s["to"], "bad" if s.get("bad") else ""
-        label = f"{n}. {s['text']}"
-        half = len(label) * (3.9 if bad else 3.5)
-        cx = min(max((at(a) + at(b)) / 2, half + 4), width - half - 4)
-        if a == b:
-            x = at(a)
-            side = -1 if a == len(actors) - 1 else 1
-            path = f"M{x:.0f},{y - 6} h{34 * side} v14 h{-31 * side}"
-        else:
-            path = f"M{at(a):.0f},{y} L{at(b) - (3 if b > a else -3):.0f},{y}"
-        out.append(f'<path class="ln {bad}" d="{path}" marker-end="url(#{mid}{bad})"/>')
-        out.append(text(cx, y - 9, label, bad))
-    spoken = ". ".join(f"{actors[s['from']]} para {actors[s['to']]}: {s['text']}" for s in steps)
-    return (f'<div class="dia"><svg viewBox="0 0 {width} {height}" role="img" aria-label="{e(spoken)}">'
-            f'{"".join(out)}</svg></div>')
+def figure(height, label, mid, body) -> str:
+    markers = "".join(f'<marker id="{mid}{k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" '
+                      f'orient="auto"><path class="tip {k}" d="M0 0L8 4L0 8z"/></marker>' for k in ("", "bad"))
+    return (f'<figure><svg viewBox="0 0 {WIDTH} {height:.0f}" role="img" aria-label="{e(label)}">'
+            f"<defs>{markers}</defs>{body}</svg></figure>")
 
 
-def containers_svg(c: dict) -> str:
-    nodes, edges = c["nodes"], c.get("edges", [])
-    depth = {n["id"]: 0 for n in nodes}
-    # Longest path, bounded by the node count so a cycle cannot push columns without end.
-    for _ in range(len(nodes) - 1):
-        for x in edges:
-            if x["from"] != x["to"]:
-                depth[x["to"]] = min(len(nodes) - 1, max(depth[x["to"]], depth[x["from"]] + 1))
-    cols = {d: i for i, d in enumerate(sorted(set(depth.values())))}
-    w, h, gx, gy = 176, 68, 80, 30
-    pos, used = {}, {}
+def cells(nodes) -> dict:
+    """Top-left corner of each node; the grid is centred on the columns it uses."""
+    cols = max(n["col"] for n in nodes) + 1
+    left = (WIDTH - cols * NODE_W - (cols - 1) * GAP_X) / 2
+    return {n["id"]: (left + n["col"] * (NODE_W + GAP_X), 8 + n["row"] * (NODE_H + GAP_Y)) for n in nodes}
+
+
+def ends(pos, edge):
+    (ax, ay), (bx, by) = pos[edge["from"]], pos[edge["to"]]
+    if ay == by:
+        right = bx > ax
+        return (ax + (NODE_W if right else 0), ay + NODE_H / 2), (bx + (-2 if right else NODE_W + 2), by + NODE_H / 2)
+    down = by > ay
+    return (ax + NODE_W / 2, ay + (NODE_H if down else 0)), (bx + NODE_W / 2, by + (-2 if down else NODE_H + 2))
+
+
+def crossed(nodes, edge):
+    """Id of a node the straight arrow of `edge` would be drawn over, or None."""
+    pos = cells(nodes)
+    (x1, y1), (x2, y2) = ends(pos, edge)
     for n in nodes:
-        col = cols[depth[n["id"]]]
-        row = used.get(col, 0)
-        used[col] = row + 1
-        pos[n["id"]] = (10 + col * (w + gx), 10 + row * (h + gy))
-    width = 20 + len(cols) * w + (len(cols) - 1) * gx
-    height = 20 + max(used.values()) * (h + gy) - gy
-    out, labels = [f"<defs>{marker('c')}</defs>"], []
-    under = 0
-    for x in edges:
-        (ax, ay), (bx, by) = pos[x["from"]], pos[x["to"]]
-        if abs(bx - ax) > w + gx:
-            # An edge that skips a column would cross the boxes in between: it runs under all of them.
-            under += 1
-            x1, x2, low = ax + w / 2, bx + w / 2, height - 10 + under * 22
-            path = f"M{x1},{ay + h} V{low} H{x2} V{by + h + 3}"
-            y1 = y2 = low
-        elif bx > ax:
-            x1, y1, x2, y2 = ax + w, ay + h / 2, bx - 3, by + h / 2
-            mx = (x1 + x2) / 2
-            path = f"M{x1},{y1} C{mx},{y1} {mx},{y2} {x2},{y2}"
-        elif bx == ax:
-            x1, y1, x2, y2 = ax + w / 2, ay + (h if by > ay else 0), bx + w / 2, by + (-3 if by > ay else h + 3)
-            path = f"M{x1},{y1} L{x2},{y2}"
-        else:
-            x1, y1, x2, y2 = ax, ay + h / 2, bx + w + 3, by + h / 2
-            mx = (x1 + x2) / 2
-            path = f"M{x1},{y1} C{mx},{y1} {mx},{y2} {x2},{y2}"
-        dep = "dep" if x.get("deploy") else ""
-        out.append(f'<path class="ln {dep}" d="{path}" marker-end="url(#c)"/>')
-        if x.get("label"):
-            labels.append(text((x1 + x2) / 2, (y1 + y2) / 2 - 6, x["label"], "m"))
-    for n in nodes:
+        if n["id"] in (edge["from"], edge["to"]):
+            continue
         x, y = pos[n["id"]]
-        cls = " ".join(k for k, on in (("box", True), ("chg", n.get("changed")), (n["kind"], True)) if on)
-        out.append(f'<rect class="{cls}" x="{x}" y="{y}" width="{w}" height="{h}" rx="{34 if n["kind"] == "person" else 8}"/>')
-        out.append(text(x + w / 2, y + (31 if n.get("note") else 40), n["label"], "b"))
-        if n.get("note"):
-            out.append(text(x + w / 2, y + 50, n["note"], "m"))
-    height += under * 22
-    spoken = ". ".join(n["label"] for n in nodes)
-    return (f'<div class="dia"><svg viewBox="0 0 {width} {height}" style="max-width:{max(width, 600)}px;margin:auto" '
-            f'role="img" aria-label="Contêineres: {e(spoken)}">{"".join(out + labels)}</svg></div>')
+        for i in range(1, 100):
+            px, py = x1 + (x2 - x1) * i / 100, y1 + (y2 - y1) * i / 100
+            if x < px < x + NODE_W and y < py < y + NODE_H:
+                return n["id"]
+    return None
 
 
-def question_html(i: int, q: dict) -> str:
-    grid = ""
-    if q.get("cols"):
-        cells = ['<span></span>'] + [f'<span class="h">{e(c)}</span>' for c in q["cols"]]
-        for row in q["rows"]:
-            cells.append(f'<span class="l">{e(row["label"])}</span>')
-            cells += [f'<span class="{e(c["tone"])}">{e(c["text"])}</span>' for c in row["cells"]]
-        grid = (f'<div class="grid" style="grid-template-columns:minmax(90px,max-content) '
-                f'repeat({len(q["cols"])},minmax(54px,1fr))">{"".join(cells)}</div>')
-    return (f'<div class="ac" id="q-{i}"><h3>{e(q["title"])}</h3>{grid}'
-            f'<p class="rec"><b>Recomendação:</b> {e(q["recommendation"])}</p></div>')
+def graph_svg(d, mid) -> str:
+    pos = cells(d["nodes"])
+    out, labels, spoken = [], [], []
+    name = {n["id"]: n["label"] for n in d["nodes"]}
+    for edge in d["edges"]:
+        (x1, y1), (x2, y2) = ends(pos, edge)
+        out.append(arrow([(x1, y1), (x2, y2)], mid))
+        label = edge.get("label", "")
+        if label:
+            mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+            labels.append(text(mx, my - 8, label, "s") if y1 == y2 else text(mx + 8, my + 4, label, "s", "start"))
+        spoken.append(f"{name[edge['from']]} para {name[edge['to']]} {label}".strip())
+    for n in d["nodes"]:
+        x, y = pos[n["id"]]
+        out.append(box(x, y, NODE_W, NODE_H, n["label"], n.get("note", ""), n["state"]))
+    height = max(y for _, y in pos.values()) + NODE_H + 8
+    return figure(height, f"{d['title']}. {'. '.join(spoken)}", mid, "".join(out + labels))
 
 
-def risk_html(n: int, r: dict) -> str:
-    kind, label = SEVERITY[r["severity"]]
-    flow = sequence_svg(r["flow"], f"s{n}") if r.get("flow") else ""
-    tag = pill(kind, f"{label} · {EVIDENCE[r['evidence']]}")
-    return (f'<div class="ac" id="{anchor("r", r["id"])}"><div class="hd"><h3>{e(r["title"])}</h3>'
-            f'{tag}</div><p>{e(r["consequence"])}</p>{flow}'
-            f'<p class="rec"><b>Condição:</b> {e(r["condition"])}</p></div>')
+def sequence_svg(d, mid) -> str:
+    actors, steps, row = d["actors"], d["steps"], 40
+    xs = [90 + i * (500 / (len(actors) - 1)) for i in range(len(actors))]
+    w = min(124, 500 / (len(actors) - 1) - 8)
+    height = 62 + row * len(steps)
+    out = []
+    if d.get("loop"):
+        first, last = d["loop"]["first"], d["loop"]["last"]
+        spanned = [xs[s[k]] for s in steps[first:last + 1] for k in ("from", "to")]
+        left, right = min(spanned) - 4, max(spanned) + 4
+        out.append(f'<rect class="loop" x="{left:.0f}" y="{68 + row * first - 22}" width="{right - left:.0f}" '
+                   f'height="{row * (last - first + 1)}" rx="8"/>')
+        out.append(text(min(right + 8, WIDTH - 46), 68 + row * first + (row * (last - first)) / 2 - 4, "repete", "s", "start"))
+    for x, actor in zip(xs, actors):
+        out.append(f'<line class="life" x1="{x:.0f}" y1="34" x2="{x:.0f}" y2="{height - 4}"/>')
+        out.append(box(x - w / 2, 4, w, 30, actor))
+    for i, s in enumerate(steps):
+        y, a, b, bad = 68 + row * i, s["from"], s["to"], bool(s.get("bad"))
+        cls = "s bad" if bad else "s"
+        if a == b:
+            x, side = xs[a], -1 if a == len(actors) - 1 else 1
+            out.append(arrow([(x, y - 14), (x + 26 * side, y - 14), (x + 26 * side, y + 2), (x + 3 * side, y + 2)], mid, bad))
+            out.append(text(x + 34 * side, y - 2, s["text"], cls, "start" if side > 0 else "end"))
+        else:
+            half = len(s["text"]) * 3.2
+            cx = min(max((xs[a] + xs[b]) / 2, half + 4), WIDTH - half - 4)
+            out.append(arrow([(xs[a], y), (xs[b] - (2 if b > a else -2), y)], mid, bad))
+            out.append(text(cx, y - 6, s["text"], cls))
+    spoken = ". ".join(f"{actors[s['from']]} para {actors[s['to']]}: {s['text']}" for s in steps)
+    return figure(height, f"{d['title']}. {spoken}", mid, "".join(out))
 
 
-def decision_html(d: dict) -> str:
-    kind, label = DECISION[d["verdict"]]
-    side = lambda cls, title, items: (f'<div class="{cls}"><b>{title}</b><ul>'
-                                      + "".join(f"<li>{e(t)}</li>" for t in items) + "</ul></div>")
-    condition = f' <b>Condição:</b> {e(d["condition"])}' if d.get("condition") else ""
-    dropped = (f'<details class="more"><summary>Alternativa descartada</summary>{e(d["dropped"])}</details>'
-               if d.get("dropped") else "")
-    return (f'<div class="ac" id="{anchor("d", d["id"])}"><div class="hd"><h3>{e(d["title"])}</h3>{pill(kind, label)}</div>'
-            f'<div class="gl">{side("g", "Ganha", d["gains"])}{side("p", "Perde", d["losses"])}</div>'
-            f'<p class="rec"><b>Por quê:</b> {e(d["why"])}{condition}</p>{dropped}</div>')
+def paths_svg(d, mid) -> str:
+    checks, row, cx = d["checks"], 92, 190
+    out, spoken = [], []
+    for i, c in enumerate(checks):
+        y = 40 + row * i
+        o = c["outcome"]
+        bad = bool(o.get("bad"))
+        out.append(f'<polygon class="b" points="{cx},{y - 30} {cx + 98},{y} {cx},{y + 30} {cx - 98},{y}"/>')
+        out.append(text(cx, y + 5, c["question"]))
+        out.append(arrow([(cx + 98, y), (418, y)], mid, bad))
+        out.append(text(354, y - 8, c["fail"], "s bad" if bad else "s"))
+        out.append(box(420, y - 26, 236, 52, o["label"], o.get("note", ""), "risk" if bad else "existing"))
+        below = y + row - (30 if i < len(checks) - 1 else 26)
+        out.append(arrow([(cx, y + 30), (cx, below - 2)], mid))
+        out.append(text(cx + 8, y + 49, c["pass"], "s", "start"))
+        spoken.append(f"{c['question']} {c['fail']}: {o['label']}")
+    end_y = 40 + row * len(checks) - 26
+    out.append(box(cx - 90, end_y, 180, 52, d["end"]["label"], d["end"].get("note", ""), "new"))
+    return figure(end_y + 60, f"{d['title']}. {'. '.join(spoken)}. Fim: {d['end']['label']}", mid, "".join(out))
 
 
-def parts(ata: dict) -> dict:
-    """The page's sections; counts come from the lists, so the header cannot disagree with the body."""
-    questions, risks = ata.get("questions", []), ata.get("risks", [])
-    kind, label = VERDICT[ata["verdict"]]
-    reproduced = sum(1 for r in risks if r["evidence"] == "reproduced")
-    stats = ((len(questions), "perguntas para você"), (len(risks), "riscos a corrigir ou aceitar"),
-             (len(ata["decisions"]), "decisões técnicas"), (reproduced, "riscos reproduzidos em teste"))
-    head = (f'<p style="margin:14px 0 0">{pill(kind, label)}</p><p class="lede">{e(ata["headline"])}</p>'
-            f'<div class="stats">{"".join(f"<div><b>{n}</b>{t}</div>" for n, t in stats)}</div>')
-    before = ""
-    if questions:
-        before += '<h2 id="decidir">Você decide</h2>' + "".join(question_html(i, q) for i, q in enumerate(questions, 1))
-    if risks:
-        before += '<h2 id="riscos">O que pode dar errado</h2>' + "".join(risk_html(i, r) for i, r in enumerate(risks, 1))
-    if ata.get("containers"):
-        before += ('<h2 id="conteineres">Como as peças conversam</h2><div class="ac">' + containers_svg(ata["containers"])
-                   + '<p class="muted">Contorno em destaque: muda neste ciclo. Tracejado: acontece no deploy ou é externo.</p></div>')
-    after = '<h2 id="decisoes">As decisões técnicas</h2>' + "".join(decision_html(d) for d in ata["decisions"])
-    if ata.get("unproven"):
-        after += ('<h2 id="sem-prova">O que ninguém provou</h2><div class="ac"><ul>'
-                  + "".join(f"<li>{e(u)}</li>" for u in ata["unproven"]) + "</ul></div>")
-    return {"head": head, "before": before, "after": after, "questions": len(questions)}
+DRAW = {"graph": graph_svg, "sequence": sequence_svg, "paths": paths_svg}
+
+
+def question_html(i, q) -> str:
+    options = "".join(
+        f'<div{" class=" + chr(34) + "rec" + chr(34) if n == q["recommended"] else ""}><b>{e(o["label"])}'
+        f'{" (recomendado)" if n == q["recommended"] else ""}</b><span>{e(o["text"])}</span></div>'
+        for n, o in enumerate(q["options"]))
+    return f'<div class="ask" id="q-{i}"><h3>{e(q["title"])}</h3><div class="opts">{options}</div></div>'
+
+
+def decision_html(d) -> str:
+    def side(title, items):
+        return f"<p><b>{title}</b></p><ul>" + "".join(f"<li>{e(t)}</li>" for t in items) + "</ul>"
+
+    extra = "".join(f"<p><b>{title}:</b> {e(d[key])}</p>"
+                    for key, title in (("condition", "Condição"), ("dropped", "Alternativa descartada")) if d.get(key))
+    return (f'<li id="{anchor("d", d["id"])}"><b>{e(d["title"])}</b> <small>{DECISION[d["verdict"]]}</small>'
+            f'{side("Ganha", d["gains"])}{side("Perde", d["losses"])}<p><b>Por quê:</b> {e(d["why"])}</p>{extra}</li>')
+
+
+def fold(anchor_id, title, body) -> str:
+    return f'<details id="{anchor_id}"><summary>{title}</summary><div>{body}</div></details>' if body else ""
+
+
+def page(ata: dict, feature: str, eyebrow: str, ask: str, folds) -> str:
+    """`folds` is [(anchor, title, html)] of the cycle's own sections, shown closed after the record."""
+    checks = "".join(f'<div><dt>{e(c["label"])}</dt><dd class="{c["tone"]}">{e(c["text"])}</dd></div>' for c in ata["checks"])
+    body = (f'<p class="eyebrow">{e(eyebrow)}</p><h1>{e(feature)}</h1><p class="lede">{e(ata["headline"])}</p>'
+            f'<dl class="checks"><div><dt>Veredito</dt><dd>{VERDICT[ata["verdict"]]}</dd></div>{checks}</dl>')
+    for i, d in enumerate(ata["diagrams"], 1):
+        body += (f'<section id="{anchor("g", d["id"])}"><h2>{e(d["title"])}</h2><p>{e(d["check"])}</p>'
+                 f'{DRAW[d["type"]](d, f"m{i}-")}</section>')
+    if ata.get("questions"):
+        body += ('<section id="decidir"><h2>Você decide</h2>'
+                 + "".join(question_html(i, q) for i, q in enumerate(ata["questions"], 1)) + "</section>")
+    if ata.get("fixes"):
+        rows = "".join(
+            f'<li id="{anchor("r", x["id"])}"><b>{e(x["title"])}</b><br>{e(x["condition"])}'
+            f'<small>{SEVERITY[x["severity"]]} · {EVIDENCE[x["evidence"]]}</small></li>' for x in ata["fixes"])
+        body += f'<section id="consertos"><h2>Será feito antes, se você aprovar</h2><ul class="list">{rows}</ul></section>'
+    decisions = f'<ul class="list">{"".join(decision_html(d) for d in ata["decisions"])}</ul>'
+    unproven = "".join(f"<li>{e(u)}</li>" for u in ata.get("unproven", []))
+    body += '<div class="folds">' + fold("decisoes", "Decisões técnicas", decisions)
+    body += fold("sem-prova", "O que ninguém verificou", f"<ul>{unproven}</ul>" if unproven else "")
+    body += "".join(fold(*f) for f in folds) + "</div>"
+    body += f'<p class="soft" style="margin-top:40px">{e(ask)}</p>'
+    return (f'<!DOCTYPE html>\n<html lang="pt-BR"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>Arquitetura: {e(feature)}</title>'
+            f'<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@300;400;500&display=swap" rel="stylesheet">'
+            f"<style>{CSS}</style></head><body><main>{body}</main></body></html>\n")

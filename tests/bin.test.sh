@@ -1703,17 +1703,24 @@ done
 [ "$(grep -o '<script' "$W/p.html" | wc -l | tr -d ' ')" = 2 ] || fail "plan-review-page: unescaped markup from the data"
 case "$P" in *'id="c-3"'*) fail "plan-review-page: criteria past the section" ;; esac
 
-echo "- plan review record: --ata is validated, stored and leads the page (ADR 0032)"
+echo "- plan review record: --ata is validated, stored and draws the page (ADR 0033)"
 T=$(tmp)
 printf '{"feature":"Feat Ata","start_date":"2026-07-01T00:00:00Z"}' > "$T/current.json"
 wfr stage-start plan --workflow-dir "$T"
 cat > "$T/ata.json" <<'JSON'
 {"verdict":"conditions","headline":"Sustenta <com> ressalvas.",
- "questions":[{"title":"Volta?","cols":["Jan","Fev"],"rows":[{"label":"Plano","cells":[{"text":"sim","tone":"ok"},{"text":"não","tone":"bad"}]}],"recommendation":"Voltar."}],
- "risks":[{"id":"R1","severity":"high","title":"Reaparece","consequence":"Paga duas vezes.","evidence":"read","condition":"Duas etapas.",
-   "flow":{"actors":["Alex","API"],"steps":[{"from":0,"to":1,"text":"<apaga>","bad":true},{"from":1,"to":1,"text":"grava"}]}}],
- "containers":{"nodes":[{"id":"u","label":"Casal","kind":"person"},{"id":"a","label":"App","kind":"app","changed":true},{"id":"d","label":"Banco","kind":"store"}],
-   "edges":[{"from":"u","to":"a"},{"from":"a","to":"d"},{"from":"u","to":"d","label":"direto","deploy":true},{"from":"d","to":"a"}]},
+ "checks":[{"label":"Dinheiro","text":"1 risco <grave>","tone":"bad"},{"label":"Confiança","text":"Só leitura","tone":"flat"}],
+ "diagrams":[
+  {"id":"pecas","title":"Quem fala","check":"Um só toca o banco.","type":"graph",
+   "nodes":[{"id":"a","label":"App","col":0,"row":0,"state":"planned"},{"id":"s","label":"API","note":"<rota>","col":1,"row":0,"state":"new"},{"id":"d","label":"Banco","col":2,"row":0,"state":"existing"}],
+   "edges":[{"from":"a","to":"s","label":"HTTPS"},{"from":"s","to":"d"}]},
+  {"id":"normal","title":"Certo","check":"Trava antes.","type":"sequence","actors":["App","API"],
+   "steps":[{"from":0,"to":1,"text":"<apaga>","bad":true},{"from":1,"to":1,"text":"grava"}],"loop":{"first":1,"last":1}},
+  {"id":"finais","title":"Finais","check":"Vermelho dói.","type":"paths",
+   "checks":[{"question":"válido?","pass":"sim","fail":"não","outcome":{"label":"400"}},{"question":"gravado?","pass":"não","fail":"sim","outcome":{"label":"200","bad":true}}],
+   "end":{"label":"Grava"}}],
+ "questions":[{"title":"Volta?","options":[{"label":"Uma","text":"Sai agora."},{"label":"Todas","text":"Outro ciclo."}],"recommended":1}],
+ "fixes":[{"id":"R1","severity":"high","evidence":"read","title":"Reaparece","condition":"Duas etapas."}],
  "decisions":[{"id":"D1","title":"Só marca","verdict":"accept","gains":["Nada some"],"losses":["Filtrar sempre"],"why":"Dinheiro."}],
  "unproven":["Nada foi rodado."]}
 JSON
@@ -1721,13 +1728,16 @@ wfr brief plan --workflow-dir "$T" --file "$BRIEF_OK" --ata "$T/ata.json" >/dev/
 python3 -c "
 import json,sys; g=[s for s in json.load(open(sys.argv[1]))['stages'] if s['stage']=='plan'][0]['gate']
 assert g['ata']==json.load(open(sys.argv[2])), g" "$T/report.json" "$T/ata.json" || fail "ata: stored as written"
-case "$(wfr show plan --workflow-dir "$T")" in *'Ata:'*'Recomendado: Voltar.'*) ;; *) fail "ata: show plan lists the record" ;; esac
+case "$(wfr show plan --workflow-dir "$T")" in *'Ata:'*'Recomendado: Todas'*'Antes: Reaparece'*) ;; *) fail "ata: show plan lists the record" ;; esac
+printf '## Acceptance criteria\n- [ ] Um.\n' > "$T/spec.md"
 python3 "$BIN/plan-review-page.py" --workflow-dir "$T" --out "$T/p.html" >/dev/null || fail "ata: page"
 P=$(cat "$T/p.html")
-for want in 'Aprovar com condições' 'id="q-1"' 'id="r-R1"' 'id="d-D1"' 'id="conteineres"' 'id="sem-prova"' 'id="criterios"' '&lt;apaga&gt;' 'Sustenta &lt;com&gt;' '<b>0</b>riscos reproduzidos'; do
+for want in 'Aprovar com condições' 'id="g-pecas"' 'id="g-normal"' 'id="g-finais"' 'id="q-1"' 'id="r-R1"' 'id="d-D1"' 'id="sem-prova"' 'id="criterios"' 'Todas (recomendado)' '&lt;apaga&gt;' '&lt;rota&gt;' '1 risco &lt;grave&gt;' 'Sustenta &lt;com&gt;' 'class="loop"'; do
   case "$P" in *"$want"*) ;; *) fail "ata page missing: $want" ;; esac
 done
-case "$P" in *'Riscos aceitos'*) fail "ata page: the old risk list stays" ;; esac
+[ "$(grep -o '<svg' "$T/p.html" | wc -l | tr -d ' ')" = 3 ] || fail "ata page: one drawing per diagram"
+case "$P" in *'<script'*) fail "ata page: needs no script and carries no unescaped markup" ;; esac
+case "$P" in *'Riscos aceitos'*|*'id="graph"'*) fail "ata page: the old page leaks in" ;; esac
 ata_refused() {
   local label=$1 want=$2 got=0
   python3 -c "import json,sys; a=json.load(open(sys.argv[1])); exec(sys.argv[2]); json.dump(a,open(sys.argv[3],'w'))" "$T/ata.json" "$3" "$T/bad.json"
@@ -1739,10 +1749,14 @@ ata_refused() {
 }
 ata_refused "verdict" "ata.verdict" "a['verdict']='maybe'"
 ata_refused "a decision without a loss" "ata.decisions[0].losses" "a['decisions'][0]['losses']=[]"
-ata_refused "short grid row" "ata.questions[0].rows[0].cells" "a['questions'][0]['rows'][0]['cells'].pop()"
-ata_refused "actor out of range" "ata.risks[0].flow.steps[0].to" "a['risks'][0]['flow']['steps'][0]['to']=5"
-ata_refused "edge to nowhere" "ata.containers.edges[0].to" "a['containers']['edges'][0]['to']='zz'"
-ata_refused "7 risks" "ata.risks" "a['risks']=a['risks']*7"
+ata_refused "one option" "ata.questions[0].options" "a['questions'][0]['options'].pop()"
+ata_refused "no sequence" "ata.diagrams: falta um diagrama do tipo sequence" "del a['diagrams'][1]"
+ata_refused "actor out of range" "ata.diagrams[1].steps[0].to" "a['diagrams'][1]['steps'][0]['to']=5"
+ata_refused "loop backwards" "ata.diagrams[1].loop.last" "a['diagrams'][1]['loop']={'first':1,'last':0}"
+ata_refused "edge to nowhere" "ata.diagrams[0].edges[0].to" "a['diagrams'][0]['edges'][0]['to']='zz'"
+ata_refused "two nodes in one cell" "ata.diagrams[0].nodes[1]" "a['diagrams'][0]['nodes'][1]['col']=0"
+ata_refused "arrow over a box" "ata.diagrams[0].edges[0]: a seta passa por cima de s" "a['diagrams'][0]['edges'][0]['to']='d'"
+ata_refused "9 fixes" "ata.fixes" "a['fixes']=[dict(a['fixes'][0],id=str(i)) for i in range(9)]"
 python3 -c "import json,sys; b=json.load(open(sys.argv[1])); b['ata']={}; json.dump(b,open(sys.argv[2],'w'))" "$BRIEF_OK" "$T/inside.json"
 wfr brief plan --workflow-dir "$T" --file "$T/inside.json" >/dev/null 2>&1 && fail "ata inside --file must be refused"
 wfr brief tasks --workflow-dir "$T" --file "$BRIEF_OK" --ata "$T/ata.json" >/dev/null 2>"$T/err" && fail "ata outside gate plan"
