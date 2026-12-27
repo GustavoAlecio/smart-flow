@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.3.0 (2026-12-27)
+
+### Features
+
+- setup: /setup for repo readiness and stack-agnostic reviewers (c84c9e7)
+- gates: warn when a spec phase is too big to review (37c7b0e)
+- plan: read the plan review record through diagrams (ccb8920)
+- plan: argue structural plans and show the review record on the gate page (3bca374)
+
+### Fixes
+
+- setup: match JSON manifests by their top-level name (eef8e05)
+- setup: keep other projects' profiles and check the PR remote with gh (854248d)
+- plan: keep the review page readable in folds and long self messages (3357e2f)
+
 ## v0.2.0 (2026-12-23)
 
 ### Features
