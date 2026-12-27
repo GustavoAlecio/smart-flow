@@ -24,6 +24,8 @@ kickoff ─► specify ─► challenge-spec ─► plan ─► tasks ─► imp
 | `/verify` | `smart-verify` workflow | opus / sonnet | verify report, re-entry runs |
 | `/complete` | skill | sonnet | proposed ADRs, lessons, `routing.json`, archived cycle |
 
+`/specify` and `/challenge-spec` run `wf_gate.py spec-size`, which counts the words of the rules and acceptance criteria and warns above 1600 that the phase may be too big to review. It never blocks.
+
 `/auto` skips the confirmations between stages that depend on it (such as the kickoff classification). It does not decide the `spec`, `plan`, `tasks` and `pr` gates: `wf-report.py gate` does, from the report (see Decision gates). It never auto-decides a `BLOQUEANTE` challenge, a `backtrack` or a `blocked` run.
 
 ## The model ladder
@@ -143,6 +145,10 @@ Commands run from the nearest package root, so melos/monorepos work. `fvm` is pr
 
 ### Your own stack
 
+`/setup` does this for you: it drafts the profile from the commands your project declares, shows it, and writes it only after you confirm; you then run the validation below. The profile it writes is tied to the package name in your manifest, so it does not apply to other repos. It also sets the org tracker in claude-setup's `.dashboard.json` and reports what is missing to open a PR. Everything it writes goes through `bin/setup.py` (`status`, `plan`, `apply`); it never touches your project, runs its commands or handles tokens. A repo that a built-in profile already matches keeps that profile, even when it does not fit.
+
+To write one by hand:
+
 A profile for any other stack lives in `~/.claude/smart-flow.local/stacks/<name>.json` (variables in `<name>.env`, `KEY=value` per line), outside both the clone and your project. A native profile with the same name wins. [`tests/fixtures/node-ts.profile.json`](../tests/fixtures/node-ts.profile.json) is a complete one.
 
 | Field | Meaning |
@@ -156,6 +162,15 @@ A profile for any other stack lives in `~/.claude/smart-flow.local/stacks/<name>
 | `g1_task_reviewer`, `g1_reviewers`, `g2_agent` | `general-purpose` or an agent in `~/.claude/agents/` |
 | `g2_device`, `g2_runtime`, `rules_dir`, `adr_dir` | as in the native profiles |
 | `autofix` | optional |
+
+For a stack with no reviewers of its own, the repo ships one per lens, independent of language and framework: `sf-correctness`, `sf-security`, `sf-testing` and `sf-architecture`.
+
+```json
+"g1_task_reviewer": "general-purpose",
+"g1_reviewers": ["sf-correctness", "sf-security", "sf-testing", "sf-architecture"]
+```
+
+Put your business and domain rules in `<repo>/.claude/rules/`: the reviewers read them, and no generic prompt can guess them. `sf-architecture` blocks only on a written convention or the plan. If you installed before these reviewers existed, run `./install.sh` again to link them.
 
 It runs nothing until you approve it, in your own terminal:
 
@@ -226,7 +241,7 @@ To track tokens per cycle, add a `Stop` hook running `python3 ~/.claude/smart-fl
 
 - Claude Code, Python 3.9+, Node 18+ and `git`, on macOS.
 - The runner's dependencies: `(cd runner && npm ci)`.
-- The reviewer agents named by the stack profile, from [claude-setup](https://github.com/GustavoAlecio/claude-setup) or your own. `/complete` opens the PR with its `/pr-open`; without it, the cycle finishes with no PR.
+- The reviewer agents named by the stack profile: the native profiles use the ones from [claude-setup](https://github.com/GustavoAlecio/claude-setup); your own profile can use the `sf-*` reviewers in this repo. `/complete` opens the PR with its `/pr-open`; without it, the cycle finishes with no PR.
 - Flutter stack: `dart` / `flutter` on PATH (or `fvm`), the `dart-flutter` MCP server for G2 runtime checks, and a connected device for at least one platform of the app. With `g2_device: "auto"` the harness derives the G2 runtime targets from the repo: one per app root (`pubspec.yaml` + `lib/main.dart`, monorepo members included) and platform folder (`web/`, `macos/`, `ios/`, `android/`, `windows/`, `linux/`) that has a connected device; G2 validates on all of them. A fixed device id still works. Running the app rewrites platform build files (`Podfile`, `project.pbxproj`); after G2 the workflow reverts what changed during verify under `g2_build_paths` only, so they do not read as `REVISION_CHANGED`. Any other change still does.
 
 ## When to use the full flow vs `/fix`

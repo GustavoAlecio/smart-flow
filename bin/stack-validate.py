@@ -9,7 +9,6 @@ in a throwaway copy of the project. The copy is not a sandbox: the commands keep
 """
 import argparse
 import contextlib
-import fnmatch
 import io
 import json
 import os
@@ -38,11 +37,6 @@ def git(cwd, *args, stdin=None):
     if p.returncode != 0:
         raise Rejected(f"git {args[0]}: {p.stderr.strip()}")
     return p.stdout
-
-
-def project_files(project: Path) -> list:
-    out = git(project, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    return [f for f in out.split("\0") if f]
 
 
 def copy_project(project: Path, files: list, dest: Path):
@@ -100,16 +94,7 @@ def tail(result: dict) -> str:
 
 def prove(repo: Path, prof: dict, files: list):
     probes = prof["probes"]
-    for kind in ("lint", "test"):
-        rel = Path(probes[kind]["path"])
-        if rel.is_absolute() or ".." in rel.parts or (repo / rel).exists():
-            raise Rejected(f"probe {kind}: o caminho precisa ser relativo e não existir no projeto")
-        if not any(str(rel).endswith(e) for e in prof["source_ext"]) or any(str(rel).endswith(s) for s in prof["generated_suffixes"]):
-            raise Rejected(f"probe {kind}: {rel} não é um arquivo fonte deste profile")
-    glob = probes["test_glob"]
-    tests = [f for f in files if (repo / f).is_file() and (fnmatch.fnmatch(f, glob) or fnmatch.fnmatch(Path(f).name, glob))]
-    if not tests:
-        raise Rejected(f"nenhum teste casa com test_glob {glob}")
+    tests = stacks.probe_tests(prof, repo, files)
 
     intact = run_gate(repo, prof, tests, suite=True)
     if intact["verdict"] != "pass":
@@ -145,7 +130,7 @@ def validate(name: str, project: Path):
     with tempfile.TemporaryDirectory(prefix="sf-stack-") as tmp:
         repo = Path(tmp).resolve() / "repo"
         repo.mkdir()
-        files = project_files(project)
+        files = stacks.project_files(project)
         copy_project(project, files, repo)
         for cmd in prof["setup"]:
             rc, out, err = gate_g0.sh(cmd, repo, timeout=TIMEOUT, env=gate_g0.stack_env(name))

@@ -130,3 +130,10 @@ echo "- stacks: native profiles resolve and load without a record"
 for n in flutter dart-package go python-uv; do
   python3 "$BIN/stacks.py" show $n >/dev/null || fail "native $n"
 done
+
+echo "- stacks: the distributed reviewers make a valid user profile"
+reset; CLAUDE_HOME="$HOME/.claude" "$ROOT/install.sh" >/dev/null 2>&1
+edit "d['g1_reviewers']=['sf-correctness','sf-security','sf-testing','sf-architecture']"
+tty_run s >"$T/out" || fail "validation with the sf reviewers: $(cat "$T/out")"
+python3 "$BIN/stacks.py" show node-ts >"$T/out" || fail "show with the sf reviewers"
+grep -q sf-architecture "$T/out" || fail "reviewers missing from the profile"

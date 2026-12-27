@@ -44,7 +44,7 @@ git clone https://github.com/GustavoAlecio/smart-flow.git
 cd smart-flow && (cd runner && npm ci) && ./install.sh
 ```
 
-The gates call reviewer agents by name, and those live in [claude-setup](https://github.com/GustavoAlecio/claude-setup). That repo also provides `/pr-open`, which `/complete` uses to open the pull request:
+The gates call reviewer agents by name. For your own stack profile this repo ships `sf-correctness`, `sf-security`, `sf-testing` and `sf-architecture`; the built-in Flutter, Go and Python profiles use the ones in [claude-setup](https://github.com/GustavoAlecio/claude-setup). That repo also provides `/pr-open`, which `/complete` uses to open the pull request:
 
 ```bash
 git clone https://github.com/GustavoAlecio/claude-setup.git
@@ -56,7 +56,9 @@ cd claude-setup && ./install.sh agents-flutter ado-flow
 
 Use `agents-backend` instead of `agents-flutter` for Go or Python.
 
-Then open your project in Claude Code and describe what you want:
+Then open your project in Claude Code. `/setup` checks that the repo is ready: it creates a local stack profile when no built-in one fits, sets the org's tracker and says what is missing to open a PR.
+
+After that, describe what you want:
 
 ```
 /specify let users get a reminder 15 minutes before a favourite match
@@ -64,6 +66,7 @@ Then open your project in Claude Code and describe what you want:
 
 | Command | Use it for |
 |---|---|
+| `/setup` | Getting a repo ready: stack, tracker, PR |
 | `/status` | Where the cycle is and what comes next |
 | `/fix` | A simple bug, without the pipeline |
 | `/auto` | Fewer confirmations between stages |

@@ -32,6 +32,14 @@ Show the agent's report as it came.
 - **AJUSTES**: apply every item to `spec.md`, rewritten criteria included. Record `"challenge": {"verdict": "ajustes", "applied": [...], "rejected": [...]}`. Leave an item out only when it contradicts the user's own words, and list it under `rejected`.
 - **BLOQUEANTE**: the spec contradicts the code or its central criterion cannot be verified. This is a hard stop, whatever the autopilot or `gates.json` say: one `AskUserQuestion` with "Apply the proposed fixes (Recommended)", "Back to `/specify`" and "Abort". Go on only once it is resolved.
 
+Once the fixes are in `spec.md`:
+
+```bash
+python3 ~/.claude/smart-flow/bin/wf_gate.py spec-size --workflow-dir "$WF_DIR" || true
+```
+
+A `level` of `warn`: show its `message` to the user. It is a warning: go on, and do not split or cut the spec because of it.
+
 Write the findings with **Write** to `$WF_DIR/.findings.json` as `{"accepted": [...], "rejected": [...]}`, one `{"id": "B1", "text_md": "..."}` per item (empty lists for OK), and run:
 
 ```bash

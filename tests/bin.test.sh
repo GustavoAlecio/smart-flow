@@ -2075,6 +2075,25 @@ json.dump({"tasks": {"items": items}}, open(sys.argv[1] + "/current.json", "w"))
 PY
 tc >/dev/null || fail "AC-10: Red→Green in one task and a standalone regression test are accepted: $(tc)"
 
+echo "- wf_gate spec-size: counts rules and criteria, warns and never blocks"
+SW=$(tmp)
+ss() { python3 "$BIN/wf_gate.py" spec-size --workflow-dir "$SW"; }
+spec_of() {
+  python3 - "$SW/spec.md" "$1" "$2" <<'PY'
+import sys
+n = int(sys.argv[2])
+rules, crit = sys.argv[3].split("|")
+body = lambda k: " ".join(["w"] * k)
+open(sys.argv[1], "w").write(f"# Spec\n\n## Context\n{body(5000)}\n\n## {rules}\n{body(n // 2)}\n### sub\n\n## {crit}\n{body(n - n // 2 - 2)}\n")
+PY
+}
+size_is() { python3 -c "import json,sys; o=json.loads(sys.argv[1]); assert [o['words'], o['level']] == [int(sys.argv[2]), sys.argv[3]], o" "$1" "$2" "$3" || fail "spec-size $2 $3: $1"; }
+spec_of 1600 "Business rules|Acceptance criteria"; size_is "$(ss)" 1600 ok
+spec_of 1601 "Regras de negocio|Criterios de aceite"; size_is "$(ss)" 1601 warn
+spec_of 1601 "Regras de negócio|Critérios de aceite"; size_is "$(ss)" 1601 warn
+printf '# Spec\n\n## Goal\n- x\n' > "$SW/spec.md"; size_is "$(ss)" 0 unknown
+rm "$SW/spec.md"; ss >/dev/null && fail "spec-size without spec.md must exit 1"
+
 echo "- harness-audit: g2 targets come from the app roots and platform dirs of the repo"
 G=$(tmp); mkdir -p "$G/apps/loja/lib" "$G/apps/loja/web" "$G/apps/loja/macos" "$G/apps/loja/build/web" "$G/packages/core/lib" "$G/mobile/lib" "$G/mobile/android"
 touch "$G/pubspec.yaml" "$G/apps/loja/pubspec.yaml" "$G/apps/loja/lib/main.dart" "$G/packages/core/pubspec.yaml" "$G/mobile/pubspec.yaml" "$G/mobile/lib/main.dart"

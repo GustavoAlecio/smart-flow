@@ -1,0 +1,12 @@
+{
+  "source_ext": [".ts"],
+  "generated_suffixes": [".d.ts"],
+  "setup": [],
+  "analyze": {"cmd": ["node", "scripts/lint.mjs", "{files}"]},
+  "test": {"cmd": ["node", "scripts/test.mjs", "{files}"]},
+  "probes": {
+    "test_glob": "*.test.ts",
+    "lint": {"path": "src/sf_probe.ts", "content": "debugger;\n"},
+    "test": {"path": "src/sf_probe.test.ts", "content": "throw new Error(\"probe\");\n"}
+  }
+}

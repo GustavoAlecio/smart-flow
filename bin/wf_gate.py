@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """
-Deterministic gates around verify and complete. No LLM judgment.
+Deterministic gates around the spec, verify and complete. No LLM judgment.
 
   wf_gate.py complete-check     --workflow-dir W [--repo R]
   wf_gate.py accept-unverified  --workflow-dir W --reason TEXT --risk TEXT [--risk ...] [--scope TEXT] [--repo R]
   wf_gate.py tasks-check        --workflow-dir W [--repo R]
+  wf_gate.py spec-size          --workflow-dir W
 
 complete-check exits 0 only when the last verify is `verified` for the tree on disk, or a human accepted this exact
 tree as unverified. accept-unverified asks for that acceptance in a macOS dialog, which an agent cannot click.
 tasks-check rejects task plans G0 cannot approve by construction (Red-only tasks, tests nobody creates).
+spec-size counts the words of the rules and criteria and warns about a phase too big to review; it never blocks.
 """
 import argparse
 import fnmatch
@@ -286,10 +288,27 @@ def tasks_check(items: list, repo=None) -> list:
     return [e for e in errors if (e["task"], e["code"]) not in seen_err and not seen_err.add((e["task"], e["code"]))]
 
 
+SPEC_SIZE_WARN = 1600
+SPEC_SIZE_HEADING = re.compile(r"business rules|regras|acceptance criteria|crit[eé]rios", re.I)
+
+
+def spec_size(text: str) -> dict:
+    sections = re.findall(r"^## +(.+?)[ \t]*\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    bodies = [body for heading, body in sections if SPEC_SIZE_HEADING.search(heading)]
+    if not bodies:
+        return {"words": 0, "level": "unknown", "message": "Spec sem seção de regras ou de critérios: tamanho não medido."}
+    words = sum(len(b.split()) for b in bodies)
+    level = "warn" if words > SPEC_SIZE_WARN else "ok"
+    message = f"Regras e critérios: {words} palavras."
+    if level == "warn":
+        message += f" Acima de {SPEC_SIZE_WARN}: considere dividir em fases."
+    return {"words": words, "level": level, "message": message}
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("complete-check", "accept-unverified", "tasks-check"):
+    for name in ("complete-check", "accept-unverified", "tasks-check", "spec-size"):
         p = sub.add_parser(name)
         p.add_argument("--workflow-dir", required=True)
         p.add_argument("--repo")
@@ -306,6 +325,13 @@ def main():
     elif a.cmd == "accept-unverified":
         out = accept_unverified(wf, a.reason, a.risk, a.scope, a.repo)
         ok = out["accepted"]
+    elif a.cmd == "spec-size":
+        try:
+            out = spec_size((wf / "spec.md").read_text())
+            ok = True
+        except OSError:
+            out = {"words": 0, "level": "unknown", "message": "spec.md não encontrada."}
+            ok = False
     else:
         items = ((read_current_json(str(wf)).get("tasks") or {}).get("items")) or []
         errors = tasks_check(items, a.repo) if items else [{"task": None, "code": "NO_TASKS", "message": "current.json sem tasks.items"}]

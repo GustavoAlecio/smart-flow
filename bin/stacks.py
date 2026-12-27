@@ -7,10 +7,12 @@ The only door to a stack profile. Native profiles live in the checkout's stacks/
   stacks.py show NAME [--profile RUN_STACK_JSON]   prints {"origin", "profile"}; exit 3 when refused
 """
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -29,6 +31,14 @@ SUBCOMMANDS = {"run", "exec", "x", "dlx", "tool"}
 
 
 class StackError(Exception):
+    pass
+
+
+class NoProfile(StackError):
+    pass
+
+
+class Ambiguous(StackError):
     pass
 
 
@@ -233,10 +243,13 @@ def effective(name: str, override=None):
     return prof, origin
 
 
-def all_profiles() -> list:
+def all_profiles(candidate=None) -> list:
+    """`candidate` is a user profile not written yet; it stands in for the file of the same name."""
     found = [(p.stem, "native", json.loads(p.read_text())) for p in sorted(NATIVE_DIR.glob("*.json"))]
     taken = {name for name, _, _ in found}
     for p in sorted((local_dir() / "stacks").glob("*.json")):
+        if candidate and p.stem == candidate["name"]:
+            continue
         if p.stem in taken:
             print(f"stacks: {p.stem} já é um profile nativo; o de {p} foi ignorado", file=sys.stderr)
             continue
@@ -249,7 +262,33 @@ def all_profiles() -> list:
             print(f"stacks: {p} ignorado: {errors[0]}", file=sys.stderr)
             continue
         found.append((p.stem, "user", prof))
+    if candidate:
+        found.append((candidate["name"], "user", candidate))
     return found
+
+
+def project_files(project: Path) -> list:
+    p = subprocess.run(["git", "-C", str(project), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                       capture_output=True, text=True)
+    if p.returncode != 0:
+        raise StackError(f"git ls-files: {p.stderr.strip()}")
+    return [f for f in p.stdout.split("\0") if f]
+
+
+def probe_tests(prof: dict, repo: Path, files: list) -> list:
+    """The existing tests the validation runs; raises when the probes cannot prove anything in this repo."""
+    probes = prof["probes"]
+    for kind in ("lint", "test"):
+        rel = Path(probes[kind]["path"])
+        if rel.is_absolute() or ".." in rel.parts or (repo / rel).exists():
+            raise StackError(f"probe {kind}: o caminho precisa ser relativo e não existir no projeto")
+        if not any(str(rel).endswith(e) for e in prof["source_ext"]) or any(str(rel).endswith(s) for s in prof["generated_suffixes"]):
+            raise StackError(f"probe {kind}: {rel} não é um arquivo fonte deste profile")
+    glob = probes["test_glob"]
+    tests = [f for f in files if (repo / f).is_file() and (fnmatch.fnmatch(f, glob) or fnmatch.fnmatch(Path(f).name, glob))]
+    if not tests:
+        raise StackError(f"nenhum teste casa com test_glob {glob}")
+    return tests
 
 
 def package_dir(repo: Path, affects: list, markers: set) -> Path:
@@ -276,8 +315,8 @@ def matches(prof: dict, d: Path) -> bool:
     return not rx or any(re.search(rx, p.read_text(errors="ignore"), re.M) for p in present)
 
 
-def resolve(repo: Path, affects=()) -> str:
-    profiles = all_profiles()
+def resolve(repo: Path, affects=(), candidate=None) -> str:
+    profiles = all_profiles(candidate)
     markers = {m for _, _, p in profiles for m in p.get("detect") or []}
     d = package_dir(repo, list(affects), markers)
     hits = [(bool(p.get("detect_regex")), origin == "native", name) for name, origin, p in profiles if matches(p, d)]
@@ -285,11 +324,11 @@ def resolve(repo: Path, affects=()) -> str:
         d = repo
         hits = [(bool(p.get("detect_regex")), origin == "native", name) for name, origin, p in profiles if matches(p, d)]
     if not hits:
-        raise StackError(f"nenhum profile reconhece {d}")
+        raise NoProfile(f"nenhum profile reconhece {d}")
     best = max((h[0], h[1]) for h in hits)
     names = [h[2] for h in hits if (h[0], h[1]) == best]
     if len(names) > 1 and not best[1]:
-        raise StackError(f"mais de um profile reconhece {d}: {', '.join(names)}")
+        raise Ambiguous(f"mais de um profile reconhece {d}: {', '.join(names)}")
     return names[0]
 
 
