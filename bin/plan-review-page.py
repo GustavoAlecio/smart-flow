@@ -5,7 +5,7 @@ decides (the chosen approach, the dropped ones and the plan's decisions), the pl
 area with each piece's files, links and covering criteria, then the acceptance criteria and the accepted risks. One
 self-contained HTML page the /plan skill publishes as an artifact. Every piece, criterion and risk has a stable
 anchor (#n-<id>, #c-<n>, #r-<id>) so review comments land on what they are about. With the gate's review record
-(`ata`, ADR 0032) the page leads with it (plan_ata.py) and folds criteria and the plan's own text away.
+(`ata`, ADR 0033) plan_ata.py draws the page instead: verdict, diagrams and the user's choices, the rest folded.
 
   plan-review-page.py --workflow-dir W --out FILE [--status open|approved|info]
 """
@@ -199,27 +199,22 @@ def build(wf: Path, status: str) -> str:
     log_block = f'<ul class="log">{log_html}</ul>' if log_html else ""
     ata = gate.get("ata")
     if ata:
-        a = plan_ata.parts(ata)
-        intro = f"""{a['head']}
-<p class="ask">{e(ask)}</p>
-<div class="go">{f'<a href="#decidir">O que você decide ({a["questions"]})</a>' if a['questions'] else ''}<a href="#mapa">Ver o mapa</a></div>"""
-        fold = lambda anchor_id, title, body: f'<details class="more" id="{anchor_id}"><summary>{title}</summary>{body}</details>'
         plan_text = "".join(f'<li id="pd-{i}">{inline(d)}</li>' for i, d in enumerate(plan_decisions, 1))
-        sections = (a["before"] + map_html + a["after"]
-                    + fold("criterios", f"Como vamos saber que funcionou ({len(criteria)} critérios)", crit_html)
-                    + (fold("plano", "Decisões do plano, na íntegra", f"<ul>{plan_text}</ul>") if plan_text else "")
-                    + (fold("registro", "Registro do ciclo", log_block) if log_block else ""))
-    else:
-        intro = f"""<p class="lede">{e(gate.get('summary', ''))}</p>
+        folds = [("mapa", "Peças e arquivos", pieces and gap + pieces),
+                 ("criterios", f"Como vamos saber que funcionou ({len(criteria)} critérios)", crit and crit_html),
+                 ("plano", "Decisões do plano, na íntegra", plan_text and f"<ul>{plan_text}</ul>"),
+                 ("registro", "Registro do ciclo", log_block)]
+        return plan_ata.page(ata, feature, eyebrow + structural, ask, folds)
+    intro = f"""<p class="lede">{e(gate.get('summary', ''))}</p>
 <p class="facts">{e(scope or 'Sem mapa')} · {plural(len(criteria), 'critério', 'critérios')} · {plural(len(risks_l), 'risco', 'riscos')}</p>
 <p class="ask">{e(ask)}</p>
 <div class="go"><a href="#decidir">O que você decide ({len(decide)})</a><a href="#mapa">Ver o mapa</a></div>"""
-        chosen_html = f'<ol class="decide">{"".join(decide)}</ol>' if decide else '<p class="muted">O plano não registrou abordagens nem decisões.</p>'
-        risk_list = f'<ul class="risks">{risks}</ul>' if risks else '<p class="muted">Nenhum risco registrado.</p>'
-        sections = (f'<h2 id="decidir">O que você decide</h2>{chosen_html}' + map_html
-                    + f'<h2 id="criterios">Como vamos saber que funcionou</h2>{crit_html}'
-                    + f'<h2 id="riscos">Riscos aceitos</h2>{risk_list}'
-                    + (f'<h2>Registro do ciclo</h2>{log_block}' if log_block else ""))
+    chosen_html = f'<ol class="decide">{"".join(decide)}</ol>' if decide else '<p class="muted">O plano não registrou abordagens nem decisões.</p>'
+    risk_list = f'<ul class="risks">{risks}</ul>' if risks else '<p class="muted">Nenhum risco registrado.</p>'
+    sections = (f'<h2 id="decidir">O que você decide</h2>{chosen_html}' + map_html
+                + f'<h2 id="criterios">Como vamos saber que funcionou</h2>{crit_html}'
+                + f'<h2 id="riscos">Riscos aceitos</h2>{risk_list}'
+                + (f'<h2>Registro do ciclo</h2>{log_block}' if log_block else ""))
 
     return f"""<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8">
@@ -306,7 +301,6 @@ main{{max-width:780px;margin:0 auto;padding:64px max(5vw,18px) 96px}}
 .risks{{list-style:none;margin:0;padding:0;display:grid;gap:10px}}
 .risks li:target{{background:var(--accsoft)}}
 .risks b{{color:var(--acc);margin-right:4px}}
-{plan_ata.CSS if ata else ''}
 .log{{list-style:none;margin:0;padding:0;font-size:15px;color:var(--mute)}}.log li{{margin-bottom:8px}}
 .who{{font-size:12px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--soft);color:var(--ink);margin-right:4px}}
 </style></head><body>

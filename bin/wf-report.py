@@ -102,10 +102,11 @@ the questions, before anything is written: the task would have nothing to do but
 survives the re-entry of /complete, but a block that exhausted the rounds does not stay stuck.
 
 `--ata` (gate plan only) stores the review record the moderator wrote, as `ata`: {verdict
-approve|conditions|reject, headline, questions? (up to 3, each with an optional cols/rows grid),
-risks? (up to 6, each with an optional sequence `flow`), containers? (C4 level 2), decisions (1 to 6,
-each with at least one gain and one loss), unproven?}. Refusals start with `wf-report: ata` and
-nothing is cut: over a cap the file is refused. It is never accepted inside `--file`.
+approve|conditions|reject, headline, checks (2 to 4 one-line safety readings), diagrams (2 to 6, each a
+`graph`, `sequence` or `paths`, at least one graph and one sequence), questions? (up to 3, two options
+each), fixes? (up to 8), decisions (1 to 6, each with at least one gain and one loss), unproven?}.
+Refusals start with `wf-report: ata` and nothing is cut: over a cap the file is refused. It is never
+accepted inside `--file`.
 
 Free text only ever arrives through files, so nothing the user or an agent wrote is
 interpolated by a shell. Exit 2: invalid value or missing input file. Exit 3: no current.json.
@@ -128,6 +129,7 @@ sys.path.insert(0, str(Path.home() / ".claude" / "smart-flow" / "bin"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from current_json import read_current_json, update_json  # noqa: E402
 from glob_util import glob_re  # noqa: E402
+import plan_ata  # noqa: E402
 
 STAGES = ["kickoff", "specify", "challenge", "plan", "tasks", "implement", "verify", "complete"]
 BY_RE = re.compile(r"^(orchestrator|challenger|user|agent:[A-Za-z0-9._-]+)$")
@@ -167,7 +169,6 @@ ATA_DECISIONS = ("accept", "conditions", "reject")
 ATA_SEVERITIES = ("high", "medium", "proof")
 ATA_EVIDENCE = ("read", "suspected", "reproduced")
 ATA_TONES = ("ok", "bad", "flat")
-ATA_KINDS = ("person", "app", "store", "external")
 MAP_NODES_MAX = 8
 NODE_PATHS_MAX = 6
 APPROACHES_MAX = 3
@@ -708,58 +709,111 @@ def check_ids(field, v, low, high):
         yield f, item
 
 
-def check_flow(field, flow):
-    check_obj(field, flow)
-    actors = check_range(f"{field}.actors", flow.get("actors"), 2, 5)
-    check_texts(f"{field}.actors", actors, 2, 5, 20)
-    for f, step in check_objs(f"{field}.steps", flow.get("steps"), 2, 8):
+def check_int(field, v, low, high) -> int:
+    if not isinstance(v, int) or isinstance(v, bool) or not low <= v <= high:
+        raise InputError(f"{field}: {excerpt(v)} fora de {low} a {high}")
+    return v
+
+
+def check_flag(field, v):
+    if not isinstance(v, bool):
+        raise InputError(f"{field}: precisa ser booleano (valor: {excerpt(v)})")
+
+
+def check_graph(field, d):
+    cells, ids = {}, []
+    for f, n in check_ids(f"{field}.nodes", d.get("nodes"), 2, 10):
+        ids.append(n["id"])
+        check_text(f"{f}.label", n.get("label"), 22)
+        if "note" in n:
+            check_text(f"{f}.note", n["note"], 28)
+        check_enum(f"{f}.state", n.get("state"), plan_ata.NODE_STATES)
+        cell = (check_int(f"{f}.col", n.get("col"), 0, 2), check_int(f"{f}.row", n.get("row"), 0, 4))
+        if cell in cells:
+            raise InputError(f"{f}: mesma posição de {cells[cell]} (col {cell[0]}, row {cell[1]})")
+        cells[cell] = n["id"]
+    linked = set()
+    for f, e in check_objs(f"{field}.edges", d.get("edges", []), 1, 12):
         for end in ("from", "to"):
-            i = step.get(end)
-            if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(actors):
-                raise InputError(f"{f}.{end}: {excerpt(i)} não é índice de ator (0 a {len(actors) - 1})")
-        check_text(f"{f}.text", step.get("text"), 60)
-        if not isinstance(step.get("bad", False), bool):
-            raise InputError(f"{f}.bad: precisa ser booleano")
+            if e.get(end) not in ids:
+                raise InputError(f"{f}.{end}: {excerpt(e.get(end))} não é nó (ids: {', '.join(ids)})")
+        if e["from"] == e["to"]:
+            raise InputError(f"{f}: liga o nó a ele mesmo")
+        pair = frozenset((e["from"], e["to"]))
+        if pair in linked:
+            raise InputError(f"{f}: já há uma seta entre {e['from']} e {e['to']}; junte num rótulo só")
+        linked.add(pair)
+        if "label" in e:
+            check_text(f"{f}.label", e["label"], 14)
+        blocker = plan_ata.crossed(d["nodes"], e)
+        if blocker:
+            raise InputError(f"{f}: a seta passa por cima de {blocker}; mude col/row")
+
+
+def check_sequence(field, d):
+    actors = check_range(f"{field}.actors", d.get("actors"), 2, 4)
+    check_texts(f"{field}.actors", actors, 2, 4, 20)
+    steps = 0
+    for f, step in check_objs(f"{field}.steps", d.get("steps"), 2, 10):
+        steps += 1
+        for end in ("from", "to"):
+            check_int(f"{f}.{end}", step.get(end), 0, len(actors) - 1)
+        check_text(f"{f}.text", step.get("text"), 44)
+        check_flag(f"{f}.bad", step.get("bad", False))
+    if "loop" in d:
+        loop = check_obj(f"{field}.loop", d["loop"])
+        first = check_int(f"{field}.loop.first", loop.get("first"), 0, steps - 1)
+        check_int(f"{field}.loop.last", loop.get("last"), first, steps - 1)
+
+
+def check_paths(field, d):
+    for f, c in check_objs(f"{field}.checks", d.get("checks"), 2, 5):
+        check_text(f"{f}.question", c.get("question"), 22)
+        check_text(f"{f}.pass", c.get("pass"), 10)
+        check_text(f"{f}.fail", c.get("fail"), 10)
+        out = check_obj(f"{f}.outcome", c.get("outcome"))
+        check_text(f"{f}.outcome.label", out.get("label"), 28)
+        if "note" in out:
+            check_text(f"{f}.outcome.note", out["note"], 32)
+        check_flag(f"{f}.outcome.bad", out.get("bad", False))
+    end = check_obj(f"{field}.end", d.get("end"))
+    check_text(f"{field}.end.label", end.get("label"), 20)
+    if "note" in end:
+        check_text(f"{field}.end.note", end["note"], 22)
+
+
+ATA_DIAGRAMS = {"graph": check_graph, "sequence": check_sequence, "paths": check_paths}
 
 
 def validate_ata(a):
     check_obj("ata", a)
     check_enum("ata.verdict", a.get("verdict"), ATA_VERDICTS)
     check_text("ata.headline", a.get("headline"), 160)
+    for f, c in check_objs("ata.checks", a.get("checks"), 2, 4):
+        check_text(f"{f}.label", c.get("label"), 16)
+        check_text(f"{f}.text", c.get("text"), 90)
+        check_enum(f"{f}.tone", c.get("tone"), ATA_TONES)
+    drawn = set()
+    for f, d in check_ids("ata.diagrams", a.get("diagrams"), 2, 6):
+        check_text(f"{f}.title", d.get("title"), 60)
+        check_text(f"{f}.check", d.get("check"), 140)
+        check_enum(f"{f}.type", d.get("type"), tuple(ATA_DIAGRAMS))
+        ATA_DIAGRAMS[d["type"]](f, d)
+        drawn.add(d["type"])
+    for need in ("graph", "sequence"):
+        if need not in drawn:
+            raise InputError(f"ata.diagrams: falta um diagrama do tipo {need}")
     for f, q in check_objs("ata.questions", a.get("questions", []), 0, 3):
-        check_text(f"{f}.title", q.get("title"), 160)
-        check_text(f"{f}.recommendation", q.get("recommendation"), 240)
-        if "cols" not in q and "rows" not in q:
-            continue
-        cols = check_range(f"{f}.cols", q.get("cols"), 2, 6)
-        check_texts(f"{f}.cols", cols, 2, 6, 16)
-        for rf, row in check_objs(f"{f}.rows", q.get("rows"), 1, 4):
-            check_text(f"{rf}.label", row.get("label"), 24)
-            for cf, cell in check_objs(f"{rf}.cells", row.get("cells"), len(cols), len(cols)):
-                check_text(f"{cf}.text", cell.get("text"), 16)
-                check_enum(f"{cf}.tone", cell.get("tone"), ATA_TONES)
-    for f, r in check_ids("ata.risks", a.get("risks", []), 0, 6):
-        check_enum(f"{f}.severity", r.get("severity"), ATA_SEVERITIES)
-        check_enum(f"{f}.evidence", r.get("evidence"), ATA_EVIDENCE)
-        for key, cap in (("title", 100), ("consequence", 200), ("condition", 160)):
-            check_text(f"{f}.{key}", r.get(key), cap)
-        if "flow" in r:
-            check_flow(f"{f}.flow", r["flow"])
-    if "containers" in a:
-        c = check_obj("ata.containers", a["containers"])
-        ids = []
-        for f, n in check_ids("ata.containers.nodes", c.get("nodes"), 2, 8):
-            ids.append(n["id"])
-            check_text(f"{f}.label", n.get("label"), 24)
-            check_enum(f"{f}.kind", n.get("kind"), ATA_KINDS)
-            if "note" in n:
-                check_text(f"{f}.note", n["note"], 32)
-        for f, e in check_objs("ata.containers.edges", c.get("edges", []), 0, 12):
-            for end in ("from", "to"):
-                if e.get(end) not in ids:
-                    raise InputError(f"{f}.{end}: {excerpt(e.get(end))} não é contêiner (ids: {', '.join(ids)})")
-            if "label" in e:
-                check_text(f"{f}.label", e["label"], 24)
+        check_text(f"{f}.title", q.get("title"), 140)
+        for of, o in check_objs(f"{f}.options", q.get("options"), 2, 2):
+            check_text(f"{of}.label", o.get("label"), 32)
+            check_text(f"{of}.text", o.get("text"), 100)
+        check_int(f"{f}.recommended", q.get("recommended"), 0, 1)
+    for f, x in check_ids("ata.fixes", a.get("fixes", []), 0, 8):
+        check_enum(f"{f}.severity", x.get("severity"), ATA_SEVERITIES)
+        check_enum(f"{f}.evidence", x.get("evidence"), ATA_EVIDENCE)
+        check_text(f"{f}.title", x.get("title"), 100)
+        check_text(f"{f}.condition", x.get("condition"), 160)
     for f, d in check_ids("ata.decisions", a.get("decisions"), 1, 6):
         check_text(f"{f}.title", d.get("title"), 100)
         check_enum(f"{f}.verdict", d.get("verdict"), ATA_DECISIONS)
@@ -1165,8 +1219,10 @@ def render(block: dict) -> dict:
     if isinstance(block.get("ata"), dict):
         ata = block["ata"]
         lines += ["", "Ata:", ata["headline"]]
-        lines += [f"- Você decide: {q['title']} Recomendado: {q['recommendation']}" for q in ata.get("questions", [])]
-        lines += [f"- Risco: {r['title']}. Condição: {r['condition']}" for r in ata.get("risks", [])]
+        lines += [f"- {c['label']}: {c['text']}" for c in ata.get("checks", [])]
+        lines += [f"- Você decide: {q['title']} Recomendado: {q['options'][q['recommended']]['label']}"
+                  for q in ata.get("questions", [])]
+        lines += [f"- Antes: {x['title']}. Condição: {x['condition']}" for x in ata.get("fixes", [])]
         lines += [f"- {d['title']}: {d['condition']}" for d in ata.get("decisions", []) if d.get("condition")]
     if block.get("name") == "pr" and isinstance(block.get("map"), dict):
         m = block["map"]
