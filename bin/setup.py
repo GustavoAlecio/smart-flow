@@ -47,7 +47,7 @@ def identity(marker: str, text: str):
         return (name, rf'"name"\s*:\s*"{re.escape(name)}"') if isinstance(name, str) and name else None
     if marker == "go.mod":
         m = re.search(r"^module\s+(\S+)", text, re.M)
-        return (m[1], rf"^module\s+{re.escape(m[1])}\s*$") if m else None
+        return (m[1], rf"^module\s+{re.escape(m[1])}(\s+//.*)?\s*$") if m else None
     if marker == "pubspec.yaml":
         m = re.search(r"^name:\s*([A-Za-z0-9_]+)", text, re.M)
         return (m[1], rf"^name:\s*{re.escape(m[1])}\s*(#.*)?$") if m else None
@@ -112,11 +112,17 @@ def check_resolution(repo: Path, target: Path, prof: dict):
         if not other.is_dir() or other == target:
             continue
         try:
-            stacks.resolve(other, (), prof)
+            before = stacks.resolve(other)
+        except (stacks.NoProfile, stacks.Ambiguous):
+            before = None
+        try:
+            after = stacks.resolve(other, (), prof)
         except stacks.Ambiguous as e:
             raise SetupError(f"o profile novo deixaria {other} ambíguo: {e}")
         except stacks.NoProfile:
-            pass
+            after = None
+        if before == name and after != name:
+            raise SetupError(f"o profile {name} atende {other} e o novo deixaria de reconhecê-lo")
 
 
 def plan_profile(repo: Path, target: Path, draft) -> dict:
@@ -157,7 +163,9 @@ def apply(planned: dict, confirm, overwrite: bool) -> dict:
 def agents_of(profile) -> list:
     if not isinstance(profile, dict):
         return REVIEWERS
-    named = [profile.get("g1_task_reviewer"), *(profile.get("g1_reviewers") or []), profile.get("g2_agent")]
+    reviewers = profile.get("g1_reviewers")
+    named = [profile.get("g1_task_reviewer"), *(reviewers if isinstance(reviewers, list) else []),
+             profile.get("g2_agent")]
     return sorted({a for a in named if isinstance(a, str) and a not in stacks.BUILTIN_AGENTS})
 
 

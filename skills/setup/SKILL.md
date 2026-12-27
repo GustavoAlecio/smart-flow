@@ -15,6 +15,8 @@ REPO=$(git rev-parse --show-toplevel)
 python3 ~/.claude/smart-flow/bin/setup.py status --repo "$REPO"
 ```
 
+Each Bash call is a new shell: below, `"$REPO"` stands for that path, written out.
+
 In a monorepo, when the user works in one package, add `--package <dir>` here and on every `profile` call. Without git, say the profile cannot be created and stop.
 
 Show one line per item with its state and reason. "Ready" means `stack` and `reviewers` are `ok`; `tracker` and `pr` are optional and listed as pending. With everything `ok`, say so and stop.

@@ -148,6 +148,8 @@ def plan(repo: Path, draft: dict) -> dict:
         entry = new_org(module, doc, draft.get("org"), repo)
         doc.setdefault("orgs", []).append(entry)
     else:
+        if not isinstance(draft.get("org") or {}, dict):
+            raise SetupError('"org" precisa ser um objeto')
         wanted = (draft.get("org") or {}).get("name")
         if wanted and wanted != name:
             raise SetupError(f"o repo já pertence à org {name}")
@@ -192,12 +194,16 @@ def pr_status(repo: Path) -> dict:
     origin = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"], capture_output=True, text=True)
     if origin.returncode != 0:
         return {"state": "missing", "reason": "sem remote origin", "action": "git remote add origin <url>"}
+    # gh resolves the host from the remotes, SSH aliases and Enterprise included; `gh auth status` would not.
     try:
-        auth = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=GH_TIMEOUT)
+        seen = subprocess.run(["gh", "repo", "view", "--json", "url"], cwd=repo, capture_output=True, text=True,
+                              timeout=GH_TIMEOUT)
     except FileNotFoundError:
         return {"state": "missing", "reason": "gh não instalado", "action": "instale o gh e rode gh auth login"}
     except subprocess.TimeoutExpired:
-        return {"state": "blocked", "reason": "gh auth status não respondeu", "action": "rode gh auth status"}
-    if auth.returncode != 0:
-        return {"state": "missing", "reason": "gh sem autenticação", "action": "gh auth login"}
+        return {"state": "blocked", "reason": "gh repo view não respondeu", "action": "rode gh repo view"}
+    if seen.returncode != 0:
+        why = (seen.stderr.strip().splitlines() or ["sem detalhe"])[0]
+        return {"state": "missing", "reason": f"gh não vê um repositório GitHub aqui: {why}",
+                "action": "gh auth login, ou confira o remote"}
     return {"state": "ok", "reason": "origin, gh e /pr-open prontos", "action": None}

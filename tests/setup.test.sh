@@ -88,6 +88,19 @@ sed 's#src/sf_probe.ts"#../escape.ts"#' "$DRAFT" > "$T/bad.json"
 refused "probe lint" python3 "$SETUP" profile plan --repo "$O" --input "$T/bad.json"
 refused "já resolve" python3 "$SETUP" profile plan --repo "$GO" --input "$DRAFT"
 
+echo "- setup: a profile name already serving another project is not taken over"
+S="$T/slug"; ts_project "$S" "acme-shop"
+refused "deixaria de reconhecê-lo" python3 "$SETUP" profile plan --repo "$S" --input "$DRAFT"
+
+echo "- setup: a comment on the go.mod module line does not hide it"
+python3 - "$ROOT/bin" <<'EOF' || fail "go.mod identity"
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import setup
+text = "module example.com/x // old\n"
+assert re.search(setup.identity("go.mod", text)[1], text, re.M)
+EOF
+
 echo "- setup: without claude-setup the tracker and PR are blocked and nothing else"
 python3 "$SETUP" status --repo "$P" > "$T/out"
 [ "$(field tracker.state < "$T/out")" = blocked ] && [ "$(field pr.state < "$T/out")" = blocked ] || fail "$(cat "$T/out")"
@@ -115,6 +128,16 @@ apply_tracker() {
   local d; d=$(python3 "$SETUP" tracker plan --repo "$repo" --input "$T/t.json" | field digest)
   python3 "$SETUP" tracker apply --repo "$repo" --input "$T/t.json" --confirm "$d" "$@"
 }
+
+echo "- setup: PR is ok only when gh sees a GitHub repo, and says why otherwise"
+git -C "$P" remote add origin https://dev.azure.com/o/p/_git/r
+mkdir -p "$T/bin"
+printf '#!/bin/sh\n[ "$1 $2" = "repo view" ] || exit 2\necho "no known GitHub host" >&2; exit 1\n' > "$T/bin/gh"; chmod +x "$T/bin/gh"
+PATH="$T/bin:$PATH" python3 "$SETUP" status --repo "$P" > "$T/out"
+[ "$(field pr.state < "$T/out")" = missing ] && grep -q "no known GitHub host" "$T/out" || fail "non-GitHub origin: $(cat "$T/out")"
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/gh"
+[ "$(PATH="$T/bin:$PATH" python3 "$SETUP" status --repo "$P" | field pr.state)" = ok ] || fail "GitHub origin"
+git -C "$P" remote remove origin
 
 echo "- setup tracker: each kind is written as tracker.py reads it, keeping everything else"
 for spec in \
@@ -155,6 +178,7 @@ d = json.load(open(sys.argv[1])); d["orgs"][1]["roots"] = [sys.argv[2] + "/link/
 PY
 cp "$CFG" "$T/seed.json"
 refused_draft "sobrepõe" "{\"org\":{\"name\":\"new\"},$L}" "$W"
+refused_draft "precisa ser um objeto" "{\"org\":\"x\",$L}" "$P"
 refused_draft "falta org" '{"tracker":{"kind":"ado","project":"p"}}' "$P"
 refused_draft "falta email" '{"tracker":{"kind":"jira","site":"s","project":"LC"}}' "$P"
 refused_draft "falta team" '{"tracker":{"kind":"linear"}}' "$P"
