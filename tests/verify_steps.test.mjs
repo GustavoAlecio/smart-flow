@@ -189,3 +189,41 @@ test('decide: a build failure at launch is a blocking reason and leaves G2 pendi
   assert.equal(r.reason, 'VERIFY_ROUNDS_EXHAUSTED')
   assert.deepEqual(r.decision.reasons.slice(0, 2), ['RUNTIME_BUILD_FAIL', 'G2_PENDING'])
 })
+
+const oneTarget = { extra: { stack: { ...launchStack, g2_targets: [targets[0]] } } }
+const launchWith = async (run_args, stubs = {}) => {
+  let written = null
+  const cmds = {}
+  const prompts = {}
+  const agent = async (p, o) => {
+    prompts[o.label] = p
+    if (o.label.startsWith('g1')) return pass('G1')
+    if (o.label.startsWith('g2-resolve')) return { cwd: '/r/app', flutter: 'flutter', run_args }
+    return g2('pass', [ok()])
+  }
+  const all = { 'cache:write': (_l, cmd) => { written = JSON.parse(cmd.split('\n')[1]); return '' }, ...stubs }
+  const r = await verify({ args: args(oneTarget.extra), agent, exec: execVia(agent, cmds, all) })
+  return { r, cmds, prompts, written }
+}
+
+test('launch cache: a command that names a launch config is cached, one with inline defines is used but not cached', async () => {
+  const named = ['-d', 'dev1', '--launch-config=[QA] Main']
+  assert.deepEqual((await launchWith(named)).written.launch['app|ios|dev1'].run_args, named)
+  for (const inline of [['--dart-define=KEY=s3cret'], ['--dart-define', 'KEY=s3cret']]) {
+    const { cmds, written } = await launchWith(['-d', 'dev1', ...inline])
+    assert.match(cmds['launch:app|ios|dev1:r1#1'], /s3cret/)
+    assert.doesNotMatch(JSON.stringify(written), /s3cret/)
+  }
+  const file = ['-d', 'dev1', '--dart-define-from-file=env.json']
+  assert.deepEqual((await launchWith(file)).written.launch['app|ios|dev1'].run_args, file)
+})
+
+test('launch cache: a command cached with inline defines is dropped and resolved again', async () => {
+  const old = v => ({ cwd: '/r/app', flutter: 'flutter', run_args: ['-d', 'dev1', ...v] })
+  const cache = { tree: 'tree1', g1: {}, criteria: {}, launch: { 'app|ios|dev1': old(['--dart-define=KEY=s3cret']), 'gone|ios|dev9': old(['--dart-define', 'KEY=s3cret']) } }
+  const { cmds, prompts, written } = await launchWith(['-d', 'dev1', '--launch-config=QA'], { 'cache:read': () => cache })
+  assert.ok('g2-resolve:app|ios|dev1:r1' in prompts)
+  assert.match(cmds['launch:app|ios|dev1:r1#1'], /--launch-config=QA/)
+  assert.doesNotMatch(JSON.stringify(written), /s3cret/)
+  assert.deepEqual(Object.keys(written.launch), ['app|ios|dev1'])
+})

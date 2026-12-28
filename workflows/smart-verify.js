@@ -261,7 +261,8 @@ function launchPrompt(t) {
   return `Repo: ${A.project_path}
 Descubra como subir o app "${t.app}" (plataforma ${t.platform}) no device "${t.device}" em modo debug. NÃO suba o app: só devolva o comando.
 Olhe .vscode/launch.json, .run/, README, CLAUDE.md, scripts do repo e os flavors (android/app/build.gradle*, ios/*.xcodeproj schemes) e os entrypoints em lib/main*.dart.
-Devolva pela StructuredOutput: cwd (diretório absoluto do app), flutter ("fvm flutter" se o repo tem .fvmrc, senão "flutter"), run_args (o que vai depois de \`run\`: "-d", "${t.device}", e --flavor/-t/--dart-define que o app de dev exige; sem --pid-file nem --print-dtd), evidence (de onde tirou).`
+Devolva pela StructuredOutput: cwd (diretório absoluto do app), flutter ("fvm flutter" se o repo tem .fvmrc, senão "flutter"), run_args (o que vai depois de \`run\`: "-d", "${t.device}", e --flavor/-t/--dart-define que o app de dev exige; sem --pid-file nem --print-dtd), evidence (de onde tirou).
+Nunca copie valores de --dart-define para run_args: se eles vêm de uma configuração do .vscode/launch.json, devolva "--launch-config=<name exato da configuração>" no lugar deles (o script expande na hora os args e o program dessa configuração). Aí run_args leva só "-d", "${t.device}" e --launch-config: não repita --flavor nem -t. A configuração precisa ser deste app e desta plataforma.`
 }
 
 function g2RuntimeStep() {
@@ -304,6 +305,9 @@ const repoPath = f => (f && f.startsWith(`${A.project_path}/`) ? f.slice(A.proje
 const targetKey = t => `${t.app}|${t.platform}|${t.device}`
 const launchable = () => (A.stack.g2_launch && Array.isArray(A.stack.g2_targets) ? A.stack.g2_targets.filter(t => t && t.device) : [])
 
+// A command with inline dart-define values may carry secrets: it is used but never cached.
+const inlineDefines = cmd => (cmd.run_args || []).some(a => /^--dart-define(=|$)/.test(a))
+
 // Step 4. The launch command is resolved by an agent once per target and cached; the launch itself is a script.
 // An environment failure retries only that target, once, with a freshly resolved command when the cached one failed.
 async function launchTarget(t, round, cache) {
@@ -329,7 +333,7 @@ async function launchTarget(t, round, cache) {
     res = await start(cmd, 2)
   }
   await event(`launch:${key}:r${round}`, { role: 'g2-launch', verdict: res.status, note: key })
-  if (res.status === 'up') cache.launch = { ...(cache.launch || {}), [key]: cmd }
+  if (res.status === 'up' && !inlineDefines(cmd)) cache.launch = { ...(cache.launch || {}), [key]: cmd }
   return { ...t, ...res }
 }
 
@@ -394,6 +398,7 @@ async function reenter(failing, round) {
 }
 
 const cache = await readCache()
+if (cache.launch) cache.launch = Object.fromEntries(Object.entries(cache.launch).filter(([, cmd]) => !inlineDefines(cmd)))
 const contract = await planContract()
 const mappedTests = [...new Set(tasks.flatMap(t => t.tests || []))]
 // The tree the reviewers last judged; after a reentry they review only what changed since it.

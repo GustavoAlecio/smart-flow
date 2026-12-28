@@ -4,7 +4,8 @@
 #       -> prints {"status":"up","dtd_uri":...} (exit 0), {"status":"build_failed","file":...,"line":N,"log_tail":...}
 #          when the Dart compiler rejected the code (exit 1), or {"status":"env_failed","log_tail":...} (exit 1)
 #   g2-launch.sh stop <pid-file>
-# <flutter> is the binary with its prefix, e.g. "fvm flutter"; <run-args> are what follows `run` (-d, --flavor, -t).
+# <flutter> is the binary with its prefix, e.g. "fvm flutter"; <run-args> are what follows `run` (-d, --flavor, -t), or
+# --launch-config=<name> for the arguments of a .vscode/launch.json configuration (launch-config.py).
 set -uo pipefail
 
 json_tail() { tail -c 3000 "$1" 2>/dev/null | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
@@ -14,6 +15,17 @@ case "${1:-}" in
         CWD="$2"; PID_FILE="$3"; LOG="$4"; TIMEOUT="$5"; FLUTTER="$6"; shift 6
         rm -f "$PID_FILE" "$PID_FILE.launcher"
         mkdir -p "$(dirname "$LOG")"
+        # Expanded only here, so dart-define secrets never sit in the cached command or the runner's logs. Bash drops the
+        # exit code of a process substitution: the trailing "ok" tells a complete list from a failed one.
+        case " $* " in *" --launch-config="*)
+            ARGS=()
+            while IFS= read -r -d '' x; do ARGS+=("$x"); done < <(python3 "$(dirname "$0")/launch-config.py" "$CWD" "$@" 2>"$LOG" && printf 'ok\0')
+            if [ "${#ARGS[@]}" -eq 0 ]; then
+                printf '{"status":"env_failed","log":"%s","log_tail":%s}\n' "$LOG" "$(json_tail "$LOG")"
+                exit 1
+            fi
+            set -- "${ARGS[@]:0:${#ARGS[@]}-1}" ;;
+        esac
         # stdio off the caller's pipes, or the runner waits on the app forever.
         (cd "$CWD" && { nohup $FLUTTER --print-dtd run "$@" --pid-file "$PID_FILE" </dev/null >"$LOG" 2>&1 & echo $! > "$PID_FILE.launcher"; })
         deadline=$(( $(date +%s) + TIMEOUT ))
