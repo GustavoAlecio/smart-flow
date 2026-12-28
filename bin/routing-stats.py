@@ -7,6 +7,9 @@ Aggregates escalation outcomes across runs and suggests tier0 overrides.
 Reads result.json from active runs (~/.claude/workflow/*/runs/*) and archived ones
 (~/.claude/projects/*/history/*/runs/*). With --write, stores suggestions in
 ~/.claude/projects/<project>/routing.json, which /tasks consults.
+
+A band that almost never fails on its starting tier is printed as a candidate for a cheaper one, with the eval variant
+that measures it. It is never written as an override: production only shows the model that ran, not what the cheaper one would do.
 """
 import argparse
 import json
@@ -16,6 +19,8 @@ from pathlib import Path
 HOME = Path.home() / ".claude"
 LADDER = ["haiku", "sonnet", "opus", "fable"]
 MIN_SAMPLES = 5
+CHEAPER_SAMPLES = 20
+CHEAPER_RATE = 0.95
 
 
 def results(project):
@@ -56,7 +61,7 @@ def main():
     if a.write and not a.project:
         ap.error("--write exige --project")
 
-    stats = defaultdict(lambda: {"n": 0, "first_tier_pass": 0, "attempts": 0, "escalated": 0, "blocked": 0, "final": defaultdict(int)})
+    stats = defaultdict(lambda: {"n": 0, "first_tier_pass": 0, "attempts": 0, "escalated": 0, "blocked": 0, "final": defaultdict(int), "start": defaultdict(int)})
     for r in results(a.project):
         for t in r.get("tasks", []):
             if t.get("status") not in ("done", "blocked"):
@@ -70,6 +75,7 @@ def main():
             s["first_tier_pass"] += 1 if t.get("status") == "done" and not esc else 0
             s["blocked"] += 1 if t.get("status") == "blocked" else 0
             s["final"][t.get("tier", "?")] += 1
+            s["start"][t.get("tier0") or "?"] += 1
 
     if not stats:
         print("sem dados de runs ainda")
@@ -80,6 +86,7 @@ def main():
     print("| complexidade | risco | n | passou no tier0 | escalou | bloqueou | tentativas/task | tier final |")
     print("|---|---|---|---|---|---|---|---|")
     suggestions = {}
+    cheaper = {}
     bands = []
     for (cx, risk), s in sorted(stats.items()):
         rate = s["first_tier_pass"] / s["n"]
@@ -89,6 +96,9 @@ def main():
             dominant = max(s["final"], key=s["final"].get)
             if dominant in LADDER:
                 suggestions[f"{cx}:{risk}"] = {"tier0": dominant, "reason": f"tier0 passou em {rate:.0%} de {s['n']} tasks"}
+        start = max(s["start"], key=s["start"].get)
+        if s["n"] >= CHEAPER_SAMPLES and rate >= CHEAPER_RATE and start in LADDER[1:]:
+            cheaper[f"{cx}:{risk}"] = LADDER[LADDER.index(start) - 1]
 
         band = {
             "complexity": cx,
@@ -104,6 +114,10 @@ def main():
 
     if suggestions:
         print("\nSugestões de tier0:", json.dumps(suggestions, ensure_ascii=False, indent=2))
+    if cheaper:
+        print("\nCandidatos a tier menor (quase nunca falham no tier de partida). Meça com runner/eval.mjs antes de mudar; variantes:")
+        for band, tier in cheaper.items():
+            print(json.dumps({"name": f"{band.replace(':', '-')}-{tier}", "tier0_map": {band: tier}}))
     if a.write:
         write_routing(a.project, bands, suggestions)
 

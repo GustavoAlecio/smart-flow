@@ -368,6 +368,10 @@ def main(argv=None, profile=None):
                 runs.append((tag_files, tc["cmd"][:i] + tagged["args"] + tc["cmd"][i:]))
     else:
         runs.append((present, tc["cmd"]))
+    retries = tc.get("flaky_retries", 0)
+    if a.red and retries:
+        # Apart from the older tests, so a pass on retry says whose test is unstable.
+        runs = [([t for t in files if (t in changed) == own], cmd) for files, cmd in runs for own in (True, False)]
     suite_roots = sorted(group(src, repo, markers)) if a.suite else []
     for run_files, run_cmd in runs:
         for root, files in group(run_files, repo, markers).items():
@@ -376,11 +380,18 @@ def main(argv=None, profile=None):
                 continue
             rc, out, err = sh(expand(run_cmd, files, prefix), root, env=env)
             tries = 0
-            while rc != 0 and tries < tc.get("flaky_retries", 0):
+            first = (out + err)[-TAIL:]
+            while rc != 0 and tries < retries:
                 tries += 1
                 rc, out, err = sh(expand(run_cmd, files, prefix), root, env=env)
                 if rc == 0:
                     evidence.append(f"FLAKY: tests in {root.relative_to(repo) or '.'} passed on retry {tries}")
+                    names = [str((root / f).relative_to(repo)) for f in files]
+                    if a.red and names[0] in changed:
+                        findings.append({"id": "G0-TEST-FLAKY", "severity": "major", "file": names[0], "line": 0, "rule_ref": "flaky_test",
+                                         "message": f"{', '.join(names)}: failed, then passed on the same code. A test this task adds or changes "
+                                                    "must be stable: remove the dependence on time, order, shared state or the network. "
+                                                    f"First run:\n{first}"})
             if rc != 0:
                 for f in files:
                     findings.append({"id": "G0-TEST-FAIL", "severity": "major", "file": str((root / f).relative_to(repo)),
@@ -392,7 +403,7 @@ def main(argv=None, profile=None):
         rel = str(root.relative_to(repo)) or "."
         rc, out, err = sh(expand(suite_cmd, [], prefix), root, env=env)
         tries = 0
-        while rc != 0 and tries < tc.get("flaky_retries", 0):
+        while rc != 0 and tries < retries:
             tries += 1
             rc, out, err = sh(expand(suite_cmd, [], prefix), root, env=env)
             if rc == 0:

@@ -54,6 +54,7 @@ When the bug shows a pattern that can come back, append to `~/.claude/projects/$
 **Error:** <the pattern>
 **Fix:** <what was done>
 **Rule:** <how to prevent it>
+**Affects:** `<glob>`, `<glob>` (the code the rule is about; leave the line out when it holds for the whole project)
 ```
 
 A fix creates no flow artifacts and archives no cycle.

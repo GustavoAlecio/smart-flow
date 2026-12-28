@@ -129,11 +129,23 @@ const adrLine = scope => scope
   ? `ADRs aceitos que casam com o diff (já calculado, não rode o adr-index): ${list(scope.adrs, 'nenhum')}. Arquivos do diff: ${list(scope.files, 'nenhum')}.`
   : `ADRs relevantes: rode \`python3 ${BIN}/adr-index.py match ${A.project_path} --dir ${A.stack.adr_dir} <arquivos>\` e leia os que voltarem.`
 
+// Lessons that name other files are left out; if the filter fails the agent gets the whole file. null: nothing applies.
+async function lessonsFor(task) {
+  if (!A.lessons_path) return null
+  const out = `${A.run_dir}/lessons/${task.id}.md`
+  const files = [...(task.affects || []), ...(task.tests || []), ...(task.files_changed || [])]
+  const r = await exec(`mkdir -p ${A.run_dir}/lessons && printf '%s\\n' ${files.map(q).join(' ')} | python3 ${BIN}/adr-index.py lessons ${A.lessons_path} > ${out} && wc -c < ${out}`,
+    { label: `lessons:${task.id}`, phase: 'Ops' })
+  if (r.code !== 0) return A.lessons_path
+  return Number(r.stdout.trim()) > 0 ? out : null
+}
+const lessons = {}
+
 function context(task, scope) {
   return [
     `Repo: ${A.project_path}`,
     `Plano: ${A.plan_path}`,
-    A.lessons_path ? `Lessons do projeto (constraints): ${A.lessons_path}` : null,
+    lessons[task.id] ? `Lessons do projeto para esta task (constraints): ${lessons[task.id]}` : null,
     rulesLine(scope),
     adrLine(scope),
     `Mapa da org: se existir .map/index.md em ${A.project_path} ou numa pasta acima (nunca abaixo), leia o índice e as notas/gerados relevantes antes de buscar no código; nota STALE não é confiável; o mapa descreve origin/development.`,
@@ -198,12 +210,12 @@ for (const task of A.tasks || []) {
   let attempts = 0
   let tierAttempts = 0
   let feedback = task.feedback || null
-  let prevCount = Infinity
   let lastDev = null
   let lastTierKeys = new Set()
   const escalations = []
   const history = []
   const cp = checkpoint
+  lessons[task.id] = await lessonsFor(task)
   let outcome = null
 
   while (!outcome) {
@@ -257,10 +269,8 @@ for (const task of A.tasks || []) {
     }
 
     const keys = new Set(failing.map(fkey))
-    const escalate = tierAttempts >= PER_TIER || failing.length >= prevCount
-    if (!escalate) {
+    if (tierAttempts < PER_TIER) {
       feedback = { mode: 'fix_in_place', findings: failing }
-      prevCount = failing.length
       continue
     }
 
@@ -285,7 +295,6 @@ for (const task of A.tasks || []) {
     lastTierKeys = keys
     tier = nt
     tierAttempts = 0
-    prevCount = Infinity
   }
 
   const rec = {

@@ -55,6 +55,30 @@ printf -- '---\nid: 0002\ntitle: B\nstatus: proposed\naffects: ["lib/**"]\n---\n
 [ -z "$(python3 "$BIN/adr-index.py" match "$T" lib/main.dart)" ] || fail "proposed ADR matched"
 [ "$(python3 "$BIN/adr-index.py" next-id "$T")" = "0003" ] || fail "next-id"
 
+echo "- adr-index: lessons keeps what overlaps the files and what names none"
+T=$(tmp); cat > "$T/l.md" <<'MD'
+# Lessons
+- [a] geral
+- [b] so auth — affects: `lib/auth/**`, `lib/login.dart`
+
+### 2026-01-01 — api
+**Rule:** da api
+- bullet da api
+**Affects:** `api/`
+
+### 2026-01-02 — solta
+**Rule:** sem dono
+MD
+les() { python3 "$BIN/adr-index.py" lessons "$T/l.md" "$@"; }
+has() { for w in "geral:$1" "so auth:$2" "bullet da api:$3" "sem dono:$4"; do
+  n=$(echo "$OUT" | grep -c "${w%:*}" || true); [ "$n" = "${w##*:}" ] || fail "lessons $5: ${w%:*} appears $n time(s)"; done; }
+OUT=$(les lib/auth/x.dart); has 1 1 0 1 "a file under the glob"
+OUT=$(les 'lib/**'); has 1 1 0 1 "a task glob wider than the lesson's"
+OUT=$(les api/v1/r.go); has 1 0 1 1 "a folder glob"
+OUT=$(les lib/authority.dart); has 1 0 0 1 "a name that only starts the same"
+OUT=$(echo | les); has 1 1 1 1 "no file known: everything"
+[ "$(echo | les)" = "$(cat "$T/l.md")" ] || fail "lessons: text must come out unchanged"
+
 echo "- adr-index: rules applies unconditional rules and inline, block and scalar paths globs"
 T=$(tmp); mkdir -p "$T/.claude/rules/sub"
 printf -- '---\npaths: ["app/**"]\n---\n' > "$T/.claude/rules/inline.md"
@@ -206,6 +230,17 @@ data = json.load(open('$H2/.claude/projects/empty/routing.json'))
 assert data.get('bands') == [], f'expected empty bands, got {data.get(\"bands\")}'
 assert data.get('overrides') == {}, f'expected empty overrides, got {data.get(\"overrides\")}'
 " || fail "empty project output"
+
+echo "- routing-stats.py: a band that never fails is a candidate to measure, never an override"
+H=$(tmp); mkdir -p "$H/.claude/workflow/p/runs/r1"
+python3 - "$H/.claude/workflow/p/runs/r1/result.json" <<'PY2'
+import json, sys
+t = lambda cx, risk, tier, n: [{"complexity": cx, "risk": risk, "tier0": tier, "tier": tier, "status": "done", "attempts": 1, "escalations": []}] * n
+json.dump({"tasks": t("M", "high", "opus", 20) + t("L", "high", "opus", 19) + t("S", "low", "haiku", 30)}, open(sys.argv[1], "w"))
+PY2
+OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p --write)
+[ "$(echo "$OUT" | grep '^{')" = '{"name": "M-high-sonnet", "tier0_map": {"M:high": "sonnet"}}' ] || fail "routing-stats candidates: $OUT"
+python3 -c "import json,sys; assert json.load(open(sys.argv[1]))['overrides'] == {}" "$H/.claude/projects/p/routing.json" || fail "a candidate became an override"
 
 echo "- current_json: update_json writes any path atomically under its own lock"
 T=$(tmp)
@@ -1698,6 +1733,16 @@ for _ in $(seq 100); do [ -e "$T.on" ] && break; sleep 0.1; done
 kill -TERM $PID; wait $PID && fail "a killed gate must not exit 0"
 [ "$("$BIN/wf-checkpoint.sh" create "$T")" = "$BEFORE" ] || fail "SIGTERM left the previous code in the tree"
 [ ! -e "$T/.git/smart-flow-red.json" ] || fail "red marker left behind"
+sed 's/"test": {/"test": {"flaky_retries": 1, /' "$T.json" > "$T.retry.json"
+once() { rm -f "$T/.git/ran"; HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.retry.json" "$@" \
+  | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['verdict'], [f['file'] for f in r['findings'] if f['id']=='G0-TEST-FLAKY'], any('FLAKY' in e for e in r['evidence']))"; }
+echo 'grep -q new a.x || exit 1; [ -e .git/ran ] || { touch .git/ran; exit 1; }' > "$T/test/shaky_test.x"
+[ "$(once --red --tests test/good_test.x,test/shaky_test.x)" = "fail ['test/good_test.x'] True" ] || fail "an unstable test of the task must block: $(once --red --tests test/good_test.x,test/shaky_test.x)"
+[ "$(once --tests test/shaky_test.x)" = "pass [] True" ] || fail "outside --red a flaky pass stays as evidence"
+echo '[ -e .git/ran ] || { touch .git/ran; exit 1; }' > "$T/test/legacy_test.x"
+CP_OLD=$CP; CP=$("$BIN/wf-checkpoint.sh" create "$T")
+[ "$(once --red --tests test/legacy_test.x)" = "pass [] True" ] || fail "an older flaky test is not the task's fault"
+CP=$CP_OLD; rm "$T/test/shaky_test.x" "$T/test/legacy_test.x"
 echo 'grep -q new a.x || { echo x > test/failures.x; exit 1; }' > "$T/test/golden_test.x"
 BEFORE=$("$BIN/wf-checkpoint.sh" create "$T")
 expect "$(red --tests test/golden_test.x)" pass '[]' 'golden_test.x fails' "a failing golden"

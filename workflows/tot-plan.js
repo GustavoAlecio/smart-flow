@@ -1,11 +1,11 @@
 export const meta = {
   name: 'tot-plan',
-  description: 'Tree of Thoughts orquestrado para o /plan: 3 planos por ângulos distintos, 2 juízes independentes, síntese no plan.md',
+  description: 'Tree of Thoughts orquestrado para o /plan: 3 planos por ângulos distintos, 2 juízes independentes, síntese no plan.md e conferência dos enxertos',
   whenToUse: 'Invocado pela skill /plan quando a feature é de risco alto, mexe em contrato/módulo novo ou pede ADR.',
   phases: [
     { title: 'Branch', detail: '3 planejadores independentes', model: 'opus' },
     { title: 'Judge', detail: '2 juízes pontuam os 3 planos', model: 'opus' },
-    { title: 'Synthesize', detail: 'escreve o plan.md a partir do vencedor', model: 'opus' },
+    { title: 'Synthesize', detail: 'escreve o plan.md a partir do vencedor e confere se os enxertos não o pioraram', model: 'opus' },
   ],
 }
 
@@ -68,6 +68,16 @@ const SYNTH = {
     },
   },
 }
+const REVIEW = {
+  type: 'object',
+  required: ['problems'],
+  properties: {
+    problems: {
+      type: 'array',
+      items: { type: 'object', required: ['problem', 'evidence', 'fix'], properties: { problem: { type: 'string' }, evidence: { type: 'string' }, fix: { type: 'string' } } },
+    },
+  },
+}
 
 const base = `Repo: ${A.project_path}
 Spec aprovada: ${A.spec_path}
@@ -76,17 +86,23 @@ Mapa da org: se existir .map/index.md em ${A.project_path} ou numa pasta acima (
 Template obrigatório do plano: o bloco markdown da seção "5. Write the plan" de ~/.claude/skills/plan/SKILL.md (mesmos títulos de seção, em inglês, e mesmo limite de itens), incluindo a seção "Decisions" com ADRs citados.`
 
 phase('Branch')
-const candidates = (await parallel(ANGLES.map(([angle, brief]) => () =>
+const drafts = (await parallel(ANGLES.map(([angle, brief]) => () =>
   agent(`${base}
 
 Você é um dos três planejadores independentes. Ângulo: ${angle} — ${brief}
 Explore o código real antes de planejar (convenções, componentes reutilizáveis, contratos). Não escreva arquivos.
 Devolva o plano completo em plan_md e as decisões-chave com as alternativas que descartou.`,
-    { label: `plan:${angle}`, phase: 'Branch', model: 'opus', effort: 'high', schema: CANDIDATE })))).filter(Boolean)
+    { label: `plan:${angle}`, phase: 'Branch', model: 'opus', effort: 'high', schema: CANDIDATE })))).map((c, i) => c && { ...c, angle: ANGLES[i][0] }).filter(Boolean)
 
-if (candidates.length < 2) return { status: 'failed', reason: 'not_enough_candidates', candidates: candidates.length }
+if (drafts.length < 2) return { status: 'failed', reason: 'not_enough_candidates', candidates: drafts.length }
 
-const listing = candidates.map((c, i) => `### Candidato ${i + 1} — ${c.angle}\n${c.plan_md}\n\nDecisões: ${JSON.stringify(c.key_decisions)}\nRiscos: ${JSON.stringify(c.risks)}`).join('\n\n---\n\n')
+// LLM judges favour a position and a label. The numbering comes from a hash of the text, so no angle keeps a number; the
+// angle stays hidden and the second judge reads in reverse.
+const hash = s => [...s].reduce((h, ch) => Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0, 2166136261)
+const candidates = drafts.map(c => [hash(c.plan_md), c]).sort((a, b) => a[0] - b[0]).map(([, c]) => c)
+const angleRank = c => ANGLES.findIndex(([angle]) => angle === c.angle)
+const entries = candidates.map((c, i) => `### Candidato ${i + 1}\n${c.plan_md}\n\nDecisões: ${JSON.stringify(c.key_decisions)}\nRiscos: ${JSON.stringify(c.risks)}`)
+const listing = xs => xs.join('\n\n---\n\n')
 const n = candidates.length
 const PERSONAS = ['staff-engineer cético com custo de manutenção', 'tech lead focado em entrega e risco de regressão']
 
@@ -94,12 +110,12 @@ phase('Judge')
 const judgeRuns = await parallel(PERSONAS.map((persona, j) => () =>
   agent(`${base}
 
-Você é juiz ${j + 1} (${persona}). Há ${n} candidatos, numerados de 1 a ${n}; identifique-os pelo número em candidate/winner/from_candidate.
+Você é juiz ${j + 1} (${persona}). Há ${n} candidatos, numerados de 1 a ${n}; identifique-os pelo número em candidate/winner/from_candidate. A ordem e o número são sorteados; tamanho e detalhe do texto não valem nota.
 Pontue cada candidato de 1 a 5 em: fit com o codebase e ADRs, risco, simplicidade, testabilidade. Em todas, nota maior = melhor (risco 5 = risco mais baixo). total = soma.
 Verifique no código as afirmações que pesam na nota — não confie no texto do candidato. Registre cada verificação em verified_claims com evidence em arquivo:linha e se a afirmação se sustenta.
 Aponte em graft as ideias de perdedores que valem enxertar no vencedor.
 
-${listing}`,
+${listing(j % 2 ? [...entries].reverse() : entries)}`,
     { label: `judge:${j + 1}`, phase: 'Judge', model: 'opus', effort: 'high', schema: SCORES })))
 
 const judges = judgeRuns.map((r, j) => r && { persona: PERSONAS[j], ...r }).filter(Boolean)
@@ -120,7 +136,7 @@ for (const j of judges) {
   j.scored_all = seen.size === n
 }
 
-const order = candidates.map((_, i) => i).sort((a, b) => totals[b] - totals[a] || riskSums[b] - riskSums[a] || a - b)
+const order = candidates.map((_, i) => i).sort((a, b) => totals[b] - totals[a] || riskSums[b] - riskSums[a] || angleRank(candidates[a]) - angleRank(candidates[b]))
 const [w, runnerUp] = order
 const tieBreak = runnerUp !== undefined && totals[w] === totals[runnerUp] ? (riskSums[w] !== riskSums[runnerUp] ? 'risk' : 'angle_order') : null
 const winner = candidates[w].angle
@@ -142,7 +158,7 @@ const degraded = judges.length < PERSONAS.length || judges.some(j => !j.scored_a
 log(`vencedor: ${winner} (${JSON.stringify(byAngle(totals))})${tieBreak ? ` desempate=${tieBreak}` : ''}${degraded ? ' [degraded]' : ''}`)
 
 phase('Synthesize')
-const synth = await agent(`${base}
+let synth = await agent(`${base}
 
 Sintetize o plano final a partir do candidato vencedor "${winner}" (candidato ${w + 1}), avaliando os enxertos indicados pelos juízes:
 ${JSON.stringify(grafts)}
@@ -151,10 +167,45 @@ Para cada enxerto, registre em grafts_applied se aplicou e por quê (aplique só
 Escreva o resultado em ${A.plan_path} seguindo o template. Na seção "Decisions", liste cada decisão-chave com as alternativas consideradas (dos ${n} candidatos) — elas viram ADRs propostos.
 
 Candidatos:
-${listing}
+${listing(entries)}
 
 Notas dos juízes: ${JSON.stringify(judges.map(j => ({ persona: j.persona, scores: j.scores })))}`,
   { label: 'synthesize', phase: 'Synthesize', model: 'opus', effort: 'high', schema: SYNTH })
+
+// The judges scored the candidates, never the merged plan: a graft can contradict the design that won.
+// The plan is already written: a check that crashes must not lose it.
+const soft = p => p.catch(e => { log(`conferência dos enxertos falhou: ${String(e && e.message || e).slice(0, 160)}`); return null })
+let review = null
+if (synth && synth.written && (synth.grafts_applied || []).some(g => g.applied)) {
+  const r = await soft(agent(`${base}
+
+O plano em ${A.plan_path} é o candidato vencedor com enxertos de outros candidatos. Confira se os enxertos o pioraram. Não escreva arquivos.
+Aponte em problems só o que um enxerto causou e você provou: decisão que contradiz outra, passo, arquivo, risco ou teste do vencedor que se perdeu, peça sem dono ou fora de ordem. Preferência não é problema; sem problema, devolva a lista vazia.
+
+Vencedor original:
+${entries[w]}
+
+Enxertos aplicados: ${JSON.stringify(synth.grafts_applied.filter(g => g.applied))}`,
+    { label: 'review-synthesis', phase: 'Synthesize', model: 'opus', effort: 'high', schema: REVIEW }))
+  review = r && { problems: r.problems, fixed: r.problems.length ? false : null }
+  if (review && review.problems.length) {
+    const fixed = await soft(agent(`${base}
+
+Um revisor conferiu ${A.plan_path} contra o candidato vencedor e achou problemas causados pelos enxertos:
+${JSON.stringify(review.problems)}
+
+Corrija o arquivo no lugar. Se um enxerto não couber sem contradizer o vencedor, remova-o. Não mude o resto.
+Devolva grafts_applied com o estado final de cada enxerto e adr_candidates atualizados.
+Enxertos: ${JSON.stringify(synth.grafts_applied)}
+Decisões atuais: ${JSON.stringify(synth.adr_candidates)}
+
+Vencedor original:
+${entries[w]}`,
+      { label: 'fix-synthesis', phase: 'Synthesize', model: 'opus', effort: 'high', schema: SYNTH }))
+    if (fixed && fixed.written) { synth = fixed; review.fixed = true }
+  }
+  log(`enxertos conferidos: ${review ? `${review.problems.length} problema(s)${review.fixed ? ', corrigidos' : ''}` : 'revisor sem resultado'}`)
+}
 
 return {
   status: synth && synth.written ? 'written' : 'failed',
@@ -165,6 +216,7 @@ return {
   agreement,
   judges: judges.map(j => ({ persona: j.persona, winner_angle: candidates[j.winner - 1]?.angle, scored_all: j.scored_all, invalid_scores: j.invalid_scores, scores: j.scores.map(s => ({ ...s, angle: candidates[s.candidate - 1]?.angle })), verified_claims: j.verified_claims, graft: j.graft || [] })),
   grafts_applied: synth ? synth.grafts_applied : [],
+  synthesis_review: review,
   candidates: candidates.map(c => ({ angle: c.angle, files_impacted: c.files_impacted, key_decisions: c.key_decisions, risks: c.risks, plan_md: c.plan_md })),
   adr_candidates: synth ? synth.adr_candidates : [],
 }

@@ -272,3 +272,29 @@ test('G0 asks for the red proof, with the exemption reason quoted when the task 
   assert.match(cmds['g0:T1#1'], / --red$/)
   assert.ok(cmds['g0:T2#1'].endsWith(` --red --red-exempt 'move d'\\''arquivo'`), cmds['g0:T2#1'])
 })
+
+test('agents get only the lessons that apply, and the whole file when the filter fails', async () => {
+  const run = async (stubs, tasks = [{ id: 'T1', complexity: 'S', affects: ['lib/**'], tests: ['test/a_test.dart'] }]) => {
+    const prompts = {}
+    const cmds = {}
+    const agent = async (p, o) => {
+      prompts[o.label] = p
+      if (o.label.startsWith('dev')) return { status: 'done', summary: 's', files_changed: ['lib/a.dart'] }
+      return pass(o.label.startsWith('g0') ? 'G0' : 'G1')
+    }
+    await implement({ args: { ...baseArgs(tasks), lessons_path: '/l.md' }, agent, exec: execVia(agent, cmds, stubs) })
+    return { dev: prompts['dev:T1#1@haiku'], cmd: cmds['lessons:T1'] }
+  }
+  const some = await run({})
+  assert.ok(some.cmd.includes(`printf '%s\\n' 'lib/**' 'test/a_test.dart' | python3 ~/.claude/smart-flow/bin/adr-index.py lessons /l.md > /d/lessons/T1.md`), some.cmd)
+  assert.match(some.dev, /\(constraints\): \/d\/lessons\/T1\.md/)
+  assert.ok(!(await run({ lessons: () => '0\n' })).dev.includes('Lessons'))
+  assert.match((await run({ lessons: () => null })).dev, /\(constraints\): \/l\.md/)
+
+  const prompts = {}
+  const cmds = {}
+  const agent = async (p, o) => { prompts[o.label] = p; return o.label.startsWith('g2') ? { gate: 'G2', verdict: 'pass', criteria: [], findings: [] } : pass('G1') }
+  await verify({ args: { ...baseArgs([{ id: 'T1', tier: 'sonnet', files_changed: ['lib/a.dart'] }]), base_checkpoint: 'cp0', lessons_path: '/l.md' }, agent, exec: execVia(agent, cmds) })
+  assert.match(cmds['lessons:r1'], /'lib\/a\.dart' \| python3 .* lessons \/l\.md > \/d\/lessons\/verify-r1\.md/)
+  assert.ok(Object.entries(prompts).filter(([l]) => l.startsWith('g1')).every(([, p]) => p.includes('lessons /d/lessons/verify-r1.md')))
+})

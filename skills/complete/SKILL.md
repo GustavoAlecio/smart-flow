@@ -44,7 +44,7 @@ Record the proposed ADRs and the lessons as a decision: Write `$WF_DIR/.decision
 
 ## 4. Lessons
 
-Read the cycle's `trace.jsonl` files. A finding becomes a lesson when the same `rule_ref` failed in 2 or more attempts, in one task or several: that is what cost an escalation. Propose one line per lesson for `~/.claude/projects/$PROJECT_NAME/lessons.md`, `- [<category>] <rule, imperative> — origin: <rule_ref>, <cycle>`. A lesson that already is a rule or ADR is not duplicated: suggest strengthening the rule. Ask before writing (with the autopilot on, write).
+Read the cycle's `trace.jsonl` files. A finding becomes a lesson when the same `rule_ref` failed in 2 or more attempts, in one task or several: that is what cost an escalation. Propose one line per lesson for `~/.claude/projects/$PROJECT_NAME/lessons.md`, `- [<category>] <rule, imperative> — origin: <rule_ref>, <cycle> — affects: `<glob>``. `affects` lists the globs (backticks, comma-separated) of the code the rule is about, from the files where it failed: agents get only the lessons that overlap their files. Leave it out only when the rule holds for the whole project. A lesson that already is a rule or ADR is not duplicated: suggest strengthening the rule. Ask before writing (with the autopilot on, write).
 
 ## 5. Routing
 
@@ -52,7 +52,7 @@ Read the cycle's `trace.jsonl` files. A finding becomes a lesson when the same `
 python3 ~/.claude/smart-flow/bin/routing-stats.py --project "$PROJECT_NAME" --write
 ```
 
-Show the table and the `tier0` suggestions that changed.
+Show the table and the `tier0` suggestions that changed. `Candidatos a tier menor` is information: show it, never apply it as an override.
 
 ## 6. QA script and real data
 

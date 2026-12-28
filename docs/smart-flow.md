@@ -39,7 +39,7 @@ tier0 = f(complexity, risk)      S → haiku   M → sonnet   L → opus      ri
 │                                     │ fail               │ fail
 │                                     └─────────┬──────────┘
 │                                   retry on the same tier (fix in place, with findings)
-│                                   2 attempts on a tier, or no progress → escalate:
+│                                   2 attempts on a tier → escalate:
 │                                   restore checkpoint, restart fresh on the next tier
 └──────────────────────────── haiku → sonnet → opus → fable → blocked (ToT diagnosis)
 ```
@@ -47,9 +47,8 @@ tier0 = f(complexity, risk)      S → haiku   M → sonnet   L → opus      ri
 Rules the workflow enforces in code, not in a prompt:
 
 - **Retry vs. escalate.** A retry on the same tier keeps the diff and fixes the reported findings. An escalation restores the task checkpoint and the next model starts clean, with a summary of what the previous one got wrong.
-- **No progress means escalate.** If a retry has at least as many blocking findings as the attempt before it, the ladder moves up early.
 - **Circuit breaker.** If the same finding (`gate:file:rule_ref`) is still open after two different tiers, the problem is the spec or the plan, not model capability. The run stops instead of paying for the next tier.
-- **Caps.** 5 attempts per task in each run, 2 per tier (`max_attempts`, `per_tier`). A task that starts on `haiku` and uses both attempts on every tier runs out before `fable`; it gets there by starting higher or by escalating early.
+- **Caps.** 5 attempts per task in each run, 2 per tier (`max_attempts`, `per_tier`). A task that starts on `haiku` and uses both attempts on every tier runs out before `fable`; it gets there by starting higher.
 - **G1 is never weaker than the implementer.** It runs on `max(opus, implementer tier)`. G2 runs on sonnet. An `inconclusive` G2 is not re-run on a bigger model: in the Flutter stack the app is started by a script before G2 (step 4), so what used to come back inconclusive is now an environment failure of one target.
 - **Only `critical`/`major` block.** `minor`/`nit` are reported and never enter the loop.
 
@@ -59,7 +58,7 @@ An implementer that finds the plan infeasible stops the run as `backtrack`. When
 
 | Gate | When | What | Who judges |
 |---|---|---|---|
-| **G0** | every attempt | autofix format, run codegen when `part` files are involved, analyze the changed files (their packages for Go), run the task's tests (one flaky retry on Flutter and Dart, none on Go and Python), then the red proof | `bin/gate_g0.py`, run as a command; no model sits between the gate and the ladder |
+| **G0** | every attempt | autofix format, run codegen when `part` files are involved, analyze the changed files (their packages for Go), run the task's tests (one flaky retry on Flutter and Dart, none on Go and Python; a test the task added or changed that needs it is a `major` `G0-TEST-FLAKY`), then the red proof | `bin/gate_g0.py`, run as a command; no model sits between the gate and the ladder |
 | **G1** (task) | G0 passed | the task diff against `.claude/rules/`, matching ADRs, the plan and `CLAUDE.md` | the stack's `g1_task_reviewer` agent |
 | **Static** (cycle) | `/verify` | `gate_g0.py --no-fix --suite` on the whole cycle: analyze of the diff, the mapped tests and the suite of every touched package, without rewriting the tree | stack `analyze` / `test` |
 | **G1** (cycle) | `/verify` | conformance with the plan's approved map and decisions (`plan-contract.py`), plus cross-task problems, one agent per reviewer in the stack profile | `g1_reviewers` |
@@ -94,6 +93,8 @@ All gates return the same verdict shape:
 ## Decision gates
 
 The `spec`, `plan`, `tasks` and `pr` gates are decision summaries, not document approvals. `pr` always asks and `plan` asks per `plan_review` in `gates.json` (ADR 0031: `always` by default, `structural`, `info`), as an interactive review of the architecture page `plan-review-page.py` builds and `/plan` publishes as an artifact. `/challenge-spec`, `/plan` and `/tasks` write `$WF_DIR/.gate-<g>.json` themselves with no questions, so `spec` and `tasks` pass on their own; at `pr`, the skill drafts candidates and the `gate-critic` agent writes the file. `wf-report.py brief` validates it and stores it as the optional `stages[owner].gate` block of `report.json` (version 1; a report without a block is unchanged). The block carries `summary`, `risks`, `questions` (options with the author's and the critic's preference, and an optional `header` of up to 12 characters shown above the question in place of its id), `omitted` (what the cut dropped, always whole) and, in `pr`, the `why`/`anchor` of each point plus the `base` and `tree` it was judged against. Limits and the one-sentence rule are checked before any write, and the refusal text goes back to the writer once.
+
+Choices the spec left open (two readings, different results, nothing in the code or the user's words to settle it) go on with an assumed reading in `challenge.open` of `current.json`, and reach the user in the plan review: as questions of the review record, or as risks of the brief.
 
 For a `structural` plan, `/plan` also has the design argued before the user sees it (ADR 0032): three `plan-opponent` agents (engineering, operations, product) attack it and `plan-moderator` writes the review record that `brief plan --ata FILE` stores as `ata`: a verdict in a few lines, the architecture as diagrams (who talks to whom, sequences, every way a request ends), up to 3 choices for the user, what gets fixed first, gain and loss per decision and what nobody proved. The review page is then drawn from that record (ADR 0033), with the cycle's own text folded.
 
@@ -192,14 +193,14 @@ Limits: the copy is not a sandbox; the confirmation stops accidents, not an agen
 |---|---|---|---|
 | Rules | `<repo>/.claude/rules/*.md` (with `paths:`) | curated | dev-implementer, G1 |
 | ADRs | `<repo>/docs/adr/NNNN-*.md` + `INDEX.md` | immutable; changed only by superseding | `/plan`, dev-implementer, G1, spec-challenger, matched on `affects` globs |
-| Lessons | `~/.claude/projects/<project>/lessons.md` | appended by `/complete` from findings that failed 2+ attempts | `/plan`, dev-implementer, G1 in `/verify`, `/fix` (which also appends) |
+| Lessons | `~/.claude/projects/<project>/lessons.md` | appended by `/complete` from findings that failed 2+ attempts; `adr-index.py lessons` keeps those whose `affects:` globs overlap the files at hand, plus those without one | `/plan`, dev-implementer, G1 in `/verify`, `/fix` (which also appends) |
 | Routing | `~/.claude/projects/<project>/routing.json` | written by `routing-stats.py` | `/tasks` (tier0 overrides) |
 
 ADRs use frontmatter (`status`, `affects`, `supersedes`, `superseded_by`) and `[[wikilinks]]`, so `docs/` opens as an Obsidian vault with a working graph. `bin/adr-index.py match` is what keeps the graph useful to agents: they only ever read the accepted ADRs whose `affects` globs match the files they touch.
 
 ## Tree of Thoughts planning
 
-`/plan` switches to the `tot-plan` workflow when any of these holds: `--tot` is passed, a contract changes (API, gRPC, WebSocket, schema), a new module is added, more than 8 files are impacted, or the spec calls for a structural decision. Three planners work independently (reuse-first, risk-first, testability-first), two judges score the plans against the code, and a synthesizer writes `plan.md` from the winner, grafting in what the judges flagged. The discarded alternatives become ADR candidates.
+`/plan` switches to the `tot-plan` workflow when any of these holds: `--tot` is passed, a contract changes (API, gRPC, WebSocket, schema), a new module is added, more than 8 files are impacted, or the spec calls for a structural decision. Three planners work independently (reuse-first, risk-first, testability-first), two judges score the plans against the code, and a synthesizer writes `plan.md` from the winner, grafting in what the judges flagged. The judges see the candidates numbered at random, without the angle, and in opposite orders. When a graft went in, a reviewer checks the merged plan against the winner and the synthesizer gets one chance to fix what the grafts broke. The discarded alternatives become ADR candidates.
 
 ## Telemetry
 
@@ -208,7 +209,7 @@ Each run writes to `~/.claude/workflow/<project>/runs/<run-id>/`:
 - `events.jsonl`: the live, best-effort stream (G0 and the workflows write it; no agent logs to it).
 - `trace.jsonl` + `result.json`: the canonical record the workflow returns, persisted by the skill.
 
-`bin/routing-stats.py` aggregates every implement run, active and archived, into tier0 pass rates per complexity × risk. It suggests overrides once a bucket has at least 5 samples and passes on tier0 less than half the time.
+`bin/routing-stats.py` aggregates every implement run, active and archived, into tier0 pass rates per complexity × risk. It suggests overrides once a bucket has at least 5 samples and passes on tier0 less than half the time. A bucket with at least 20 samples and 95% on tier0 is printed as a candidate for the tier below, with the eval variant to measure it; it is never written as an override.
 
 ## Evals
 

@@ -30,7 +30,7 @@ Never plan in a vacuum.
 3. What already exists that the feature can reuse. Search before proposing anything new.
 4. The contracts the feature touches: APIs, models, interfaces.
 5. The repo's `.claude/rules/` that match the likely paths, and `python3 ~/.claude/smart-flow/bin/adr-index.py match "$PROJECT_PATH" <likely files>`. An `accepted` ADR binds the plan; going against one means proposing `/adr supersede`.
-6. `~/.claude/projects/$PROJECT_NAME/lessons.md`, when present: its rules are constraints of the plan.
+6. `~/.claude/projects/$PROJECT_NAME/lessons.md`, when present: `python3 ~/.claude/smart-flow/bin/adr-index.py lessons <lessons.md> <likely files>` prints the ones that apply; they are constraints of the plan.
 
 ## 3. Check the spec against the code
 
@@ -51,7 +51,7 @@ Announce it in one line ("Plan via ToT: <reason>"). Write the args with **Write*
 bash ~/.claude/smart-flow/bin/wf-run.sh tot-plan --args-file "$WF_DIR/tot-plan-args.json" --out "$WF_DIR/tot-plan.json"
 ```
 
-A non-zero exit: show the end of stderr and plan alone (section 5). Otherwise show in up to 5 lines the winner and its score per angle (and `tie_break`), each judge's pick with claims checked and refuted, `same_winner` and the largest `total_spread`, grafts applied and suggested, and the reason when `degraded`. Check that `plan.md` follows the template below and go to section 6.
+A non-zero exit: show the end of stderr and plan alone (section 5). Otherwise show in up to 5 lines the winner and its score per angle (and `tie_break`), each judge's pick with claims checked and refuted, `same_winner` and the largest `total_spread`, grafts applied and suggested, the `synthesis_review` problems (say it when `fixed` is `false`: they are still in the plan), and the reason when `degraded`. Check that `plan.md` follows the template below and go to section 6.
 
 ## 5. Write the plan
 
@@ -123,7 +123,7 @@ Write with **Write** to `$WF_DIR/.gate-plan.json`:
   "ignore": ["tests/**"]}}
 ```
 
-- Up to 3 risks. No `questions`: each choice the plan makes on its own is a decision (section 3).
+- Up to 3 risks. Each choice the spec left open (`challenge.open` in `current.json`) that the code did not settle is one of them, first: `source: "challenger:<id>"`, the text says what was assumed and the other reading. No `questions`: each choice the plan makes on its own is a decision (section 3).
 - `structural` is `true` when "Contract changes" or "Breaking changes" has a row, or the plan adds a module, package, service, external dependency, storage or infrastructure piece; otherwise `false`.
 - `map` only when "Impacted files" has a row, built from the current `plan.md`. Up to 8 `nodes`, one per piece of the design in product language, not one per file. `state` is `new`, `changed` or `existing`; `new` and `changed` carry 1 to 6 `paths`, globs relative to the repo root that match that piece's files in the table (`*` stops at `/`, `**` crosses it, `x/` is the folder; no `./`, `..` or `\`). Ids are unique and never start with `unplanned:`. Labels up to 32 characters and never a path, class or file name (`brief` refuses a `/`), notes up to 80, edge labels up to 60, globs up to 120.
 - `approaches`: the chosen one plus up to two dropped from "Decisions", exactly one `chosen`; `gains` and `costs` up to 3 each. `ignore` lists tests, fixtures and generated files that are no piece.
@@ -133,7 +133,7 @@ Write with **Write** to `$WF_DIR/.gate-plan.json`:
 A plan marked `structural` is argued before the user sees it (ADR 0032); any other plan skips this block and every `--ata` below.
 
 1. Start three `plan-opponent` agents in one message, one per lens (`engineering`, `operations`, `product`). Each prompt carries the repo path, the paths of `spec.md` and `plan.md`, the lens, the stack, the `.map/index.md` path when there is one, and whether code of this cycle already exists. Do not add your own reasoning or defense of the plan.
-2. Start one `plan-moderator` with the same paths, the three reports verbatim and the output path `$WF_DIR/.gate-ata.json`.
+2. Start one `plan-moderator` with the same paths, the three reports verbatim, `challenge.open` from `current.json` verbatim (when present) and the output path `$WF_DIR/.gate-ata.json`.
 
 Then record the brief with the review record:
 
@@ -165,6 +165,7 @@ python3 ~/.claude/smart-flow/bin/plan-review-page.py --workflow-dir "$WF_DIR" --
 - `ask`: build the page with `--status open`, publish it and give the link with one line: comment on any diagram, question, piece, criterion or risk on the page, or ask here. Then review it with the user, as many turns as they want:
   - Read the page's comments with the artifacts server's comment tools and the user's messages. Answer each one where it was made: explain the piece, the trade-off and the code it touches (read the code, never answer from memory), and say plainly when you disagree.
   - With a review record, ask whether the diagrams match what the user expects of the architecture, then its `questions`: each one answered differently from the plan is a change.
+  - Without a review record, ask about each choice in `challenge.open` that is still open, with the assumed reading first. The answer is a decision; one that differs from what was assumed is a change to `spec.md` and `plan.md`.
   - When comments change the design or a criterion, gather what was agreed in one round: Write it to `$WF_DIR/.gate-answer.md` and run `wf-report.py answer plan --workflow-dir "$WF_DIR" --text-file "$WF_DIR/.gate-answer.md"` (the block goes to `revising`), apply it to `plan.md` (to `spec.md` for a criterion, then note it in the plan's "Decisions"), rebuild the brief file with `"changes": ["<what changed>"]`, run `plan-moderator` again with the previous `.gate-ata.json` and the changes (no new opponents), run `brief` with `--ata` and republish the page. When `brief` refuses with `rodadas esgotadas`, stop changing and go to the question below.
   - When the user signals they are done, or has nothing left open, ask one `AskUserQuestion`, "Plan approved for tasks?". With a review record, list the conditions of its `fixes` and decisions in the question: approving accepts them, so before `--approve` write each into `plan.md` ("Decisions" or "Risks") and record it as a decision, which is what G1 checks:
     - **Approve (Recommended)**: `wf-report.py answer plan --workflow-dir "$WF_DIR" --approve`, rebuild the page with `--status approved` and republish it, set `status` to `"plan_approved"` and run `/tasks`.
