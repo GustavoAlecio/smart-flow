@@ -15,7 +15,7 @@ You implement exactly one task of an approved plan. After you, the caller runs d
 ## While coding
 
 - Change only what the task needs. Opportunistic refactoring fails G1.
-- The task's tests: create them if missing and make them pass. A test that only exercises mocks does not count.
+- The task's tests: create them if missing and make them pass. A test that only exercises mocks does not count. At least one new or changed test must fail on the code before the task: the gate reverts your production code and checks. A test that guards behaviour the task preserves may pass there. If the task only preserves behaviour and that is impossible, return `blocked` asking for `red_exempt`.
 - No comments on what the code does, only the non-obvious why. No print or debugPrint: use the project's logger.
 - Generated code (freezed, json_serializable): write the annotated source and its `part`; the gate runs build_runner.
 - Never commit, stash, switch branches or run destructive commands.

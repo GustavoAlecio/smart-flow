@@ -44,7 +44,7 @@ git clone https://github.com/GustavoAlecio/smart-flow.git
 cd smart-flow && (cd runner && npm ci) && ./install.sh
 ```
 
-The gates call reviewer agents by name. For your own stack profile this repo ships `sf-correctness`, `sf-security`, `sf-testing` and `sf-architecture`; the built-in Flutter, Go and Python profiles use the ones in [claude-setup](https://github.com/GustavoAlecio/claude-setup). That repo also provides `/pr-open`, which `/complete` uses to open the pull request:
+The gates call reviewer agents by name. For your own stack profile this repo ships `sf-correctness`, `sf-security`, `sf-testing` and `sf-architecture`; the built-in Flutter, Go and Python profiles take theirs (all but Flutter's `sf-testing`) from [claude-setup](https://github.com/GustavoAlecio/claude-setup). That repo also provides `/pr-open`, which `/complete` uses to open the pull request:
 
 ```bash
 git clone https://github.com/GustavoAlecio/claude-setup.git

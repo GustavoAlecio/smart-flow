@@ -16,12 +16,16 @@ shift $(( $# < 3 ? $# : 3 ))
 # `@<file>` reads the sha from a file gate_g0.py wrote, so no LLM ever retypes a hash.
 if [ "${TREE#@}" != "$TREE" ]; then TREE="$(tr -d '[:space:]' < "${TREE#@}" 2>/dev/null || true)"; fi
 cd "$REPO"
+# Without this git prints a path with accents quoted and escaped, which matches no file.
+git() { command git -c core.quotePath=false "$@"; }
 
 snapshot() {
     local tmp real
     tmp="$(mktemp -u)"
     real="$(git rev-parse --git-path index)"
-    [ -f "$real" ] && cp "$real" "$tmp"
+    # -p: git trusts an entry's stat unless the index is as old as the file, so a newer copy hides a same-size edit
+    # made in the second the index was written.
+    [ -f "$real" ] && cp -p "$real" "$tmp"
     GIT_INDEX_FILE="$tmp" git add -A >/dev/null 2>&1
     GIT_INDEX_FILE="$tmp" git write-tree
     rm -f "$tmp"

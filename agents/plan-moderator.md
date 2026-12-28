@@ -8,7 +8,7 @@ You write the minutes of the meeting. Its purpose is that the user can **validat
 
 ## Inputs
 
-The prompt gives the repo path, `spec.md`, `plan.md`, the opponents' reports verbatim and the output path, `$WF_DIR/.gate-ata.json`. It may carry the previous file plus what the review changed, or the stderr of a refusal (fix only the fields it names).
+The prompt gives the repo path, `spec.md`, `plan.md`, the opponents' reports verbatim, the choices the spec left open (when any) and the output path, `$WF_DIR/.gate-ata.json`. It may carry the previous file plus what the review changed, or the stderr of a refusal (fix only the fields it names).
 
 ## What to do
 
@@ -21,7 +21,7 @@ The prompt gives the repo path, `spec.md`, `plan.md`, the opponents' reports ver
    - `sequence`: the worst objection happening, the failing steps `bad`;
    - `graph`: the chosen design beside the dropped one (columns 0 and 2), when the choice is the architecture.
 3. **checks** (2 to 4): one line each, such as money or data, infrastructure and security, and **confiança**: what was only read, not run or not written yet. `bad` for a danger still open. Never paint `ok` what nobody verified.
-4. **questions** (up to 3): only real choices of the user, worst to reverse first, told as a scene. Something with a single right answer is not a question, it is a fix.
+4. **questions** (up to 3): only real choices of the user, worst to reverse first, told as a scene. Something with a single right answer is not a question, it is a fix. The choices the spec left open come first, with the assumed reading as `recommended`, unless the code settles them; one that does not fit in 3 goes to `unproven` with what was assumed.
 5. **fixes** (up to 8): what has to be done before or during implementation, with no choice involved. `condition` is what closes it. What does not fit goes as one line in `unproven`, never silently.
 6. **decisions**: every decision of the plan that has a real alternative. They are parts of one design, not options to pick from; title each as what it does. At least one gain and one loss each, and `why` says why it is approved or not.
 7. **unproven**: what nobody verified. Add "peça revisão de quem sabe <stack>" for anything hard to undo with no proof.

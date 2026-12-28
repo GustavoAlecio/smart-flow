@@ -32,6 +32,7 @@ Each task in `current.json` carries every field below; `/implement` refuses a ta
 - `tier0`: `S→haiku`, `M→sonnet`, `L→opus`, one step up for `risk: high` (at most `opus`). `overrides["<S|M|L>:<low|high>"].tier0` in `~/.claude/projects/$PROJECT_NAME/routing.json` wins: say when it applies. `tier` starts equal to `tier0`; only the ladder changes it.
 - `affects`: the paths or globs the task may touch, from "Impacted files". G1 and the ADR match read it.
 - `tests`: the task's test files from "Test strategy (TDD)", relative to the repo; G0 runs exactly these. A new test must be in the `affects` of this task or an earlier one. No applicable test: `[]`.
+- `red_exempt`: only when the task preserves behaviour (refactor, move, rename) and adds or changes tests; the reason, one sentence. G0 reverts the task's production code and fails the task when every new or changed test still passes there; this field turns that into a `minor`. Leave it out otherwise: a feature or a bug fix is never exempt, and a test-only task needs no exemption.
 - `description`: self-contained (the implementer reads the plan, not this conversation), exactly these 4 blocks in this order, separated by a blank line. The labels are a contract with `wf_gate.py` and the app; write them as they are:
   - `**Contexto:**` 1 or 2 lines pointing at the plan or spec section.
   - `**O que fazer:**` and bullets: what changes, where.
@@ -62,7 +63,7 @@ Write `$WF_DIR/tasks.md` as a checklist:
 python3 ~/.claude/smart-flow/bin/wf_gate.py tasks-check --workflow-dir "$WF_DIR" --repo "$PROJECT_PATH"
 ```
 
-Exit 1 lists errors per task (`RED_ONLY`, `TEST_NOT_PRODUCED`, `BAD_DEPENDENCY`, `DESCRIPTION_BLOCKS`, `MISSING_FIELD`). Fix them in `current.json` and `tasks.md` and run it again until it exits 0.
+Exit 1 lists errors per task (`RED_ONLY`, `TEST_NOT_PRODUCED`, `BAD_DEPENDENCY`, `DESCRIPTION_BLOCKS`, `MISSING_FIELD`, `RED_EXEMPT_REASON`). Fix them in `current.json` and `tasks.md` and run it again until it exits 0.
 
 ```bash
 bash ~/.claude/smart-flow/bin/capture-metrics.sh end tasks "$PROJECT_NAME" "$PROJECT_PATH"
@@ -82,7 +83,7 @@ Write with **Write** to `$WF_DIR/.gate-tasks.json`:
 
 ```json
 {"summary": "<N tasks (S/M/L counts), tier0 counts, K high risk>", "artifact": "tasks.md",
- "risks": [{"id": "R1", "text": "<a high-risk task or a tier0 override, one sentence>", "source": "author"}]}
+ "risks": [{"id": "R1", "text": "<a high-risk task, a `red_exempt` task or a tier0 override, one sentence>", "source": "author"}]}
 ```
 
 Up to 3 risks. No `questions`: a split or order with a real alternative is a decision instead (Write `$WF_DIR/.decision.md`, then `wf-report.py decision tasks --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true`).

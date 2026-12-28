@@ -75,7 +75,7 @@ def cmd_persist(a):
             r = by_id.get(item.get("id"))
             if not r:
                 continue
-            for k in ("status", "tier", "tier0", "attempts", "files_changed", "escalations"):
+            for k in ("status", "tier", "tier0", "trial", "attempts", "files_changed", "escalations"):
                 if k in r:
                     item[k] = r[k]
         tasks["completed"] = sum(1 for i in tasks.get("items", []) if i.get("status") == "done")

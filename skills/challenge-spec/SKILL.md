@@ -32,6 +32,8 @@ Show the agent's report as it came.
 - **AJUSTES**: apply every item to `spec.md`, rewritten criteria included. Record `"challenge": {"verdict": "ajustes", "applied": [...], "rejected": [...]}`. Leave an item out only when it contradicts the user's own words, and list it under `rejected`.
 - **BLOQUEANTE**: the spec contradicts the code or its central criterion cannot be verified. This is a hard stop, whatever the autopilot or `gates.json` say: one `AskUserQuestion` with "Apply the proposed fixes (Recommended)", "Back to `/specify`" and "Abort". Go on only once it is resolved.
 
+Whatever the verdict, open choices (`E1`…) are the user's, not yours: write the assumed reading into `spec.md` so the plan can go on, and record them in `current.json` as `"challenge": {..., "open": [{"id": "E1", "question": "...", "assumed": "...", "other": "..."}]}`. `/plan` puts them to the user in the plan review. Leave `open` out when there is none.
+
 Once the fixes are in `spec.md`:
 
 ```bash
@@ -63,7 +65,7 @@ Write with **Write** to `$WF_DIR/.gate-spec.json`:
  "risks": [{"id": "R1", "text": "<a finding left out or an assumption, one sentence>", "source": "challenger:A2"}]}
 ```
 
-Up to 3 risks; `source` is `challenger:<id>` or `author`. No `questions`: each choice the spec makes on its own is a decision instead (Write `$WF_DIR/.decision.md`, then `python3 ~/.claude/smart-flow/bin/wf-report.py decision challenge --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true`).
+Up to 3 risks, the open choices first (`source: "challenger:E1"`, the text says what was assumed); `source` is `challenger:<id>` or `author`. No `questions`: each choice the spec makes on its own is a decision instead (Write `$WF_DIR/.decision.md`, then `python3 ~/.claude/smart-flow/bin/wf-report.py decision challenge --workflow-dir "$WF_DIR" --by orchestrator --text-file "$WF_DIR/.decision.md" || true`).
 
 ```bash
 python3 ~/.claude/smart-flow/bin/wf-report.py brief spec --workflow-dir "$WF_DIR" --file "$WF_DIR/.gate-spec.json"

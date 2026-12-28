@@ -61,7 +61,7 @@ Write the stack profile, with this run's overrides, to `$RUN_DIR/stack.json` (th
  "base_checkpoint": "<exec.base_checkpoint>", "checkpoint": "<exec.checkpoint>",
  "revision_start": "@<RUN_DIR>/revision-start.tree",
  "plan_path": "<WF_DIR>/plan.md", "spec_path": "<WF_DIR>/spec.md", "lessons_path": "<when present>",
- "tasks": ["every tasks.items entry, with tier/tier0/attempts/files_changed/tests/affects"],
+ "tasks": ["every tasks.items entry, with tier/tier0/trial/attempts/files_changed/tests/affects"],
  "max_rounds": 2, "max_attempts": 5, "per_tier": 2}
 ```
 

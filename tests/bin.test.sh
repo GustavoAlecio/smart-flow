@@ -27,6 +27,17 @@ mkdir -p "$T/macos"; echo pod > "$T/macos/Podfile"; echo keep >> "$T/a.txt"
 [ "$(tail -1 "$T/a.txt")" = "keep" ] || fail "a.txt outside the paths was reverted"
 git -C "$T" checkout -q -- a.txt
 
+echo "- wf-checkpoint: a same-size edit in the second the index was written is not missed"
+TC=$(tmp); git -C "$TC" init -q; echo 1 > "$TC/a.txt"; git -C "$TC" add .; git -C "$TC" -c user.email=t@t -c user.name=t commit -qm init
+CPC=$(git -C "$TC" rev-parse 'HEAD^{tree}')
+touch -r "$TC/a.txt" "$TC/.ref"; echo 2 > "$TC/a.txt"; touch -r "$TC/.ref" "$TC/a.txt" "$TC/.git/index"; rm "$TC/.ref"; sleep 1.1
+[ "$("$BIN/wf-checkpoint.sh" changed "$TC" "$CPC")" = a.txt ] || fail "same-size edit missed"
+
+echo "- wf-checkpoint: a path with accents is listed as it is and rolled back"
+TC=$(tmp); git -C "$TC" init -q; CPC=$("$BIN/wf-checkpoint.sh" create "$TC"); echo x > "$TC/ação.txt"
+[ "$("$BIN/wf-checkpoint.sh" changed "$TC" "$CPC")" = "ação.txt" ] || fail "accented path is escaped"
+"$BIN/wf-checkpoint.sh" restore "$TC" "$CPC" >/dev/null; [ ! -e "$TC/ação.txt" ] || fail "accented path survived the rollback"
+
 echo "- wf-checkpoint/wf-event: @file refs resolve to the sha gate_g0 wrote"
 REF=$(tmp)/T1.tree; echo "$CP" > "$REF"
 echo changed >> "$T/a.txt"
@@ -43,6 +54,30 @@ printf -- '---\nid: 0002\ntitle: B\nstatus: proposed\naffects: ["lib/**"]\n---\n
 [ "$(python3 "$BIN/adr-index.py" match "$T" lib/features/auth/bloc/x.dart)" = "docs/adr/0001-a.md" ] || fail "match"
 [ -z "$(python3 "$BIN/adr-index.py" match "$T" lib/main.dart)" ] || fail "proposed ADR matched"
 [ "$(python3 "$BIN/adr-index.py" next-id "$T")" = "0003" ] || fail "next-id"
+
+echo "- adr-index: lessons keeps what overlaps the files and what names none"
+T=$(tmp); cat > "$T/l.md" <<'MD'
+# Lessons
+- [a] geral
+- [b] so auth — affects: `lib/auth/**`, `lib/login.dart`
+
+### 2026-01-01 — api
+**Rule:** da api
+- bullet da api
+**Affects:** `api/`
+
+### 2026-01-02 — solta
+**Rule:** sem dono
+MD
+les() { python3 "$BIN/adr-index.py" lessons "$T/l.md" "$@"; }
+has() { for w in "geral:$1" "so auth:$2" "bullet da api:$3" "sem dono:$4"; do
+  n=$(echo "$OUT" | grep -c "${w%:*}" || true); [ "$n" = "${w##*:}" ] || fail "lessons $5: ${w%:*} appears $n time(s)"; done; }
+OUT=$(les lib/auth/x.dart); has 1 1 0 1 "a file under the glob"
+OUT=$(les 'lib/**'); has 1 1 0 1 "a task glob wider than the lesson's"
+OUT=$(les api/v1/r.go); has 1 0 1 1 "a folder glob"
+OUT=$(les lib/authority.dart); has 1 0 0 1 "a name that only starts the same"
+OUT=$(echo | les); has 1 1 1 1 "no file known: everything"
+[ "$(echo | les)" = "$(cat "$T/l.md")" ] || fail "lessons: text must come out unchanged"
 
 echo "- adr-index: rules applies unconditional rules and inline, block and scalar paths globs"
 T=$(tmp); mkdir -p "$T/.claude/rules/sub"
@@ -195,6 +230,77 @@ data = json.load(open('$H2/.claude/projects/empty/routing.json'))
 assert data.get('bands') == [], f'expected empty bands, got {data.get(\"bands\")}'
 assert data.get('overrides') == {}, f'expected empty overrides, got {data.get(\"overrides\")}'
 " || fail "empty project output"
+
+echo "- routing-stats.py: a band that never fails is a candidate to measure, never an override"
+H=$(tmp); mkdir -p "$H/.claude/workflow/p/runs/r1"
+python3 - "$H/.claude/workflow/p/runs/r1/result.json" <<'PY2'
+import json, sys
+t = lambda cx, risk, tier, n: [{"complexity": cx, "risk": risk, "tier0": tier, "tier": tier, "status": "done", "attempts": 1, "escalations": []}] * n
+json.dump({"tasks": t("M", "high", "opus", 20) + t("L", "high", "opus", 19) + t("S", "low", "haiku", 30)}, open(sys.argv[1], "w"))
+PY2
+OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p --write)
+[ "$(echo "$OUT" | grep '^{')" = '{"name": "M-high-sonnet", "tier0_map": {"M:high": "sonnet"}}' ] || fail "routing-stats candidates: $OUT"
+python3 -c "import json,sys; assert json.load(open(sys.argv[1]))['overrides'] == {}" "$H/.claude/projects/p/routing.json" || fail "a candidate became an override"
+
+echo "- routing-stats.py: the draw picks fresh tasks only, and trials decide a band without polluting its rate"
+H=$(tmp); mkdir -p "$H/.claude/projects/p"; echo '{"trial_rate": 1}' > "$H/.claude/projects/p/routing.json"
+cat > "$H/args.json" <<'JSON'
+{"tasks": [{"id": "T1", "complexity": "M", "risk": "high", "tier0": "opus", "tier": "opus", "attempts": 0},
+ {"id": "T2", "complexity": "S", "risk": "low", "tier0": "haiku", "tier": "haiku"},
+ {"id": "T3", "complexity": "M", "risk": "low", "tier0": "sonnet", "tier": "opus"},
+ {"id": "T4", "complexity": "M", "risk": "low", "tier0": "sonnet", "tier": "sonnet", "attempts": 2},
+ {"id": "T5", "complexity": "M", "risk": "low", "tier0": "sonnet", "tier": "sonnet", "trial": "opus"}]}
+JSON
+drawn() { python3 -c "import json,sys; print(' '.join(t['id']+'='+t['trial'] for t in json.load(open(sys.argv[1]))['tasks'] if 'trial' in t))" "$H/args.json"; }
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ "$(drawn)" = "T1=sonnet T5=haiku" ] || fail "draw: $(drawn)"
+echo '{"trial_rate": 0}' > "$H/.claude/projects/p/routing.json"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ -z "$(drawn)" ] || fail "trial_rate 0 must draw nothing: $(drawn)"
+seed() { python3 - "$H/.claude/workflow/p/runs" "$1" "$2" <<'PY2'
+import json, sys
+from pathlib import Path
+runs, back, cost = Path(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+t = lambda i, **k: {"id": i, "complexity": "M", "risk": "high", "tier0": "opus", "tier": "opus", "status": "done", "attempts": 1, "escalations": [], **k}
+tasks = [t(f"T{i}", trial="sonnet", tier="sonnet") for i in range(20)] + [t(f"C{i}") for i in range(20)]
+tasks.append(t("X", trial="sonnet", status="blocked"))
+(runs / "impl-1").mkdir(parents=True, exist_ok=True); (runs / "verify-1").mkdir(exist_ok=True)
+(runs / "impl-1/result.json").write_text(json.dumps({"tasks": tasks}))
+(runs / "impl-1/workflow-result.calls.json").write_text(json.dumps({"calls": [{"label": f"dev:{x['id']}#1@m", "cost_usd": cost if "trial" in x else 2} for x in tasks]}))
+(runs / "verify-1/result.json").write_text(json.dumps({"tasks": tasks, "trace": [{"stage": "verify-reentry", "role": "dev", "task": f"T{i}"} for i in range(back)]}))
+PY2
+}
+echo '{"trial_rate": 1}' > "$H/.claude/projects/p/routing.json"
+seed 2 1
+OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p --write)
+[[ "$OUT" == *"| M:high | opus→sonnet | 20 | 90% | 100% de 20 | US\$ 1.00 vs US\$ 2.00 | baixar |"* ]] || fail "trial table: $OUT"
+python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['bands'][0]['n'] == 20 and d['overrides'] == {}, d" "$H/.claude/projects/p/routing.json" || fail "trials leaked into the band"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ "$(drawn)" = "T5=haiku" ] || fail "a settled band is still drawn: $(drawn)"
+seed 3 1; [[ "$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)" == *"| 85% |"*"| manter |"* ]] || fail "verify rework must count against the trial"
+seed 0 3; [[ "$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)" == *"| 100% |"*"| manter |"* ]] || fail "a dearer trial must not win"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --accept M:high=sonnet >/dev/null
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --write >/dev/null
+python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['overrides']['M:high']['tier0'] == 'sonnet' and d['trial_rate'] == 1, d" "$H/.claude/projects/p/routing.json" || fail "accept did not survive --write"
+seed 0 1; OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)
+[[ "$OUT" == *"| adotado |"* && "$OUT" != *"--accept"* ]] || fail "an accepted trial is still suggested: $OUT"
+rm "$H/.claude/workflow/p/runs/impl-1/workflow-result.calls.json"; echo '{"trial_rate": 1}' > "$H/.claude/projects/p/routing.json"
+OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)
+[[ "$OUT" == *"| custo não medido |"* && "$OUT" != *"--accept"* ]] || fail "a trial with no cost was suggested: $OUT"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ "$(drawn)" = "T1=sonnet T5=haiku" ] || fail "a band with no cost must keep being drawn: $(drawn)"
+echo '{"trial_rate": 1, "overrides": {"M:high": {"tier0": "opus", "reason": "tier0 passou em 0% de 8 tasks"}}}' > "$H/.claude/projects/p/routing.json"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ "$(drawn)" = "T5=haiku" ] || fail "a band raised by failures is drawn again: $(drawn)"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --accept M=sonnet >/dev/null 2>&1 && fail "accept took a bad band"
+
+echo "- adr-index: lessons takes a folder without its slash, and a file with no extension"
+T=$(tmp); printf -- '- [a] um — affects: `lib/auth/**`\n- [b] dois — affects: `lib/pay`\n- [c] tres — affects: `ios/Podfile`\n' > "$T/l.md"
+les() { python3 "$BIN/adr-index.py" lessons "$T/l.md" "$1" | cut -c4; }
+[ "$(les lib/auth)" = a ] || fail "folder without slash dropped the lesson"
+[ "$(les lib/pay/x.dart)" = b ] || fail "lesson on a folder without slash dropped"
+[ "$(les ios/Podfile)" = c ] || fail "file with no extension dropped"
+[ -z "$(les lib/authors/x.dart)" ] || fail "a folder matched a longer name"
 
 echo "- current_json: update_json writes any path atomically under its own lock"
 T=$(tmp)
@@ -1648,6 +1754,69 @@ JSON
 HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --tests pkg/p_test.x,pkg/t_test.x --profile "$T/profile.json" --no-fix --suite >/dev/null
 [ "$(sort "$T/calls.log" | tr '\n' '|')" = "|t_test.x --tag|" ] || fail "gate_g0 --suite still runs tagged mapped tests: $(cat "$T/calls.log")"
 
+echo "- gate_g0 --red: one test of the task must fail on the previous code, and the tree always comes back"
+T=$(tmp); git -C "$T" init -q; mkdir -p "$T/test"
+touch "$T/mark"; echo old > "$T/a.x"; echo 'grep -q old a.x' > "$T/test/old_test.x"
+git -C "$T" add .; git -C "$T" -c user.email=t@t -c user.name=t commit -qm init
+CP=$("$BIN/wf-checkpoint.sh" create "$T")
+cat > "$T.json" <<'JSON'
+{"detect": ["mark"], "source_ext": [".x"], "generated_suffixes": [],
+ "analyze": {"cmd": ["true"], "parser": "dart_machine", "severity_map": {}},
+ "test": {"cmd": ["sh", "-c", "for f; do sh $f || exit $?; done", "t", "{files}"]}}
+JSON
+red() { HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --red "$@"; }
+expect() { python3 -c "
+import json,sys; r=json.loads(sys.argv[1]); got=[(f['severity'], f['file']) for f in r['findings'] if f['id']=='G0-RED-MISSING']
+assert (r['verdict'], got)==(sys.argv[2], json.loads(sys.argv[3], object_hook=None) and [tuple(x) for x in json.loads(sys.argv[3])]), r
+assert sys.argv[4] in ' | '.join(r['evidence']), r['evidence']" "$1" "$2" "$3" "$4" || fail "red proof: $5"; }
+echo new > "$T/a.x"; echo 'grep -q new a.x' > "$T/test/good_test.x"; echo 'test -f a.x' > "$T/test/empty_test.x"
+BEFORE=$("$BIN/wf-checkpoint.sh" create "$T")
+expect "$(red --tests test/good_test.x)" pass '[]' 'test/good_test.x fails on the previous code' "a test of the change is accepted"
+expect "$(red --tests test/empty_test.x)" fail '[["major","test/empty_test.x"]]' '' "a task whose only new test proves nothing blocks"
+expect "$(red --tests test/good_test.x,test/empty_test.x)" pass '[["minor","test/empty_test.x"]]' 'good_test.x fails' "a new test of preserved behaviour next to a red one does not block"
+expect "$(red --tests test/empty_test.x --red-exempt refactor)" pass '[["minor","test/empty_test.x"]]' '' "an exemption is reported, not blocked"
+echo 'test -f mark' > "$T/test/old_test.x"
+expect "$(red --tests test/old_test.x)" fail '[["major","test/old_test.x"]]' '' "a changed test counts as a new one"
+expect "$(red --tests test/old_test.x,test/good_test.x)" pass '[["minor","test/old_test.x"]]' '' "a changed test next to a red one does not block"
+git -C "$T" checkout -q -- test/old_test.x
+[ "$("$BIN/wf-checkpoint.sh" create "$T")" = "$BEFORE" ] || fail "red proof changed the tree"
+echo old > "$T/a.x"
+expect "$(red --tests test/empty_test.x)" pass '[]' 'not applicable' "a test-only task has nothing to revert"
+echo n > "$T/n.x"; echo 'test -f n.x' > "$T/test/n_test.x"
+expect "$(red --tests test/n_test.x)" pass '[]' 'weak' "a task that only adds files is marked weak"
+rm "$T/n.x" "$T/test/n_test.x"; echo new > "$T/a.x"
+echo 'grep -q new a.x || { touch ../'"$(basename "$T")"'.on; sleep 20; }' > "$T/test/slow_test.x"
+BEFORE=$("$BIN/wf-checkpoint.sh" create "$T")
+HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --red --tests test/slow_test.x >/dev/null 2>&1 & PID=$!
+for _ in $(seq 100); do [ -e "$T.on" ] && break; sleep 0.1; done
+[ "$(cat "$T/a.x")" = old ] || fail "red proof did not run on the previous code"
+kill -TERM $PID; wait $PID && fail "a killed gate must not exit 0"
+[ "$("$BIN/wf-checkpoint.sh" create "$T")" = "$BEFORE" ] || fail "SIGTERM left the previous code in the tree"
+[ ! -e "$T/.git/smart-flow-red.json" ] || fail "red marker left behind"
+sed 's/"test": {/"test": {"flaky_retries": 1, /' "$T.json" > "$T.retry.json"
+once() { rm -f "$T/.git/ran"; HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.retry.json" "$@" \
+  | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['verdict'], [f['file'] for f in r['findings'] if f['id']=='G0-TEST-FLAKY'], any('FLAKY' in e for e in r['evidence']))"; }
+echo 'grep -q new a.x || exit 1; [ -e .git/ran ] || { touch .git/ran; exit 1; }' > "$T/test/shaky_test.x"
+[ "$(once --red --tests test/good_test.x,test/shaky_test.x)" = "fail ['test/good_test.x'] True" ] || fail "an unstable test of the task must block: $(once --red --tests test/good_test.x,test/shaky_test.x)"
+[ "$(once --tests test/shaky_test.x)" = "pass [] True" ] || fail "outside --red a flaky pass stays as evidence"
+echo '[ -e .git/ran ] || { touch .git/ran; exit 1; }' > "$T/test/legacy_test.x"
+CP_OLD=$CP; CP=$("$BIN/wf-checkpoint.sh" create "$T")
+[ "$(once --red --tests test/legacy_test.x)" = "pass [] True" ] || fail "an older flaky test is not the task's fault"
+CP=$CP_OLD; rm "$T/test/shaky_test.x" "$T/test/legacy_test.x"
+echo 'grep -q new a.x || { echo x > test/failures.x; exit 1; }' > "$T/test/golden_test.x"
+BEFORE=$("$BIN/wf-checkpoint.sh" create "$T")
+expect "$(red --tests test/golden_test.x)" pass '[]' 'golden_test.x fails' "a failing golden"
+[ "$("$BIN/wf-checkpoint.sh" create "$T")" = "$BEFORE" ] || fail "the red run left files in the tree"
+echo 'grep -q new a.x || exit 124' > "$T/test/hang_test.x"
+expect "$(red --tests test/hang_test.x,test/empty_test.x)" pass '[["minor","test/empty_test.x"]]' 'RED INCONCLUSIVE: test/hang_test.x' "no answer neither proves nor blocks"
+rm -f "$T.on"; HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --red --tests test/slow_test.x >/dev/null 2>&1 & PID=$!
+for _ in $(seq 100); do [ -e "$T.on" ] && break; sleep 0.1; done
+kill -KILL $PID; wait $PID 2>/dev/null || true
+rc=0; ERR=$(HOME="$HOME_BIN_SHIM" python3 "$BIN/gate_g0.py" --repo "$T" --stack go --checkpoint "$CP" --profile "$T.json" --no-fix --suite 2>&1 >/dev/null) || rc=$?
+[ "$rc" = 3 ] && echo "$ERR" | grep -q "smart-flow-red.json" || fail "verify must not judge the tree of a killed proof: $rc $ERR"
+bash -c "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['restore'])" "$T/.git/smart-flow-red.json")" >/dev/null
+[ "$(cat "$T/a.x")" = new ] && [ ! -e "$T/.git/smart-flow-red.json" ] || fail "the restore command in the marker"
+
 echo "- g2-launch: an app that never prints a DTD address is an environment failure, and stop is idempotent"
 T=$(tmp)
 cat > "$T/flutter" <<'SH'
@@ -2054,14 +2223,14 @@ items = [
   {**b, "id": "T1", "title": "Teste do LoginBloc", "description": D("- teste escrito"), "affects": ["test/login_bloc_test.dart"], "tests": ["test/login_bloc_test.dart"]},
   {**b, "id": "T2", "title": "LoginBloc", "description": D("- teste passa"), "affects": ["lib/login_bloc.dart"], "tests": ["test/login_bloc_test.dart"], "depends_on": ["T1"]},
   {**b, "id": "T3", "title": "Validação", "description": D("- testes falhando aguardando implementação"), "affects": ["lib/v.dart", "test/v_test.dart"], "tests": ["test/v_test.dart"]},
-  {**b, "id": "T4", "title": "Repo", "description": D("- ok"), "affects": ["lib/r.dart"], "tests": ["test/ghost_test.dart"], "depends_on": ["T9"]},
+  {**b, "id": "T4", "title": "Repo", "description": D("- ok"), "affects": ["lib/r.dart"], "tests": ["test/ghost_test.dart"], "depends_on": ["T9"], "red_exempt": " "},
 ]
 json.dump({"tasks": {"items": items}}, open(sys.argv[1] + "/current.json", "w"))
 PY
 out=$(tc) && fail "AC-09: Red-only plan must be rejected"
 python3 -c "
 import json,sys; e={(x['task'],x['code']) for x in json.loads(sys.argv[1])['errors']}
-want={('T1','RED_ONLY'),('T3','RED_ONLY'),('T4','TEST_NOT_PRODUCED'),('T4','BAD_DEPENDENCY')}
+want={('T1','RED_ONLY'),('T3','RED_ONLY'),('T4','TEST_NOT_PRODUCED'),('T4','BAD_DEPENDENCY'),('T4','RED_EXEMPT_REASON')}
 assert e==want, e" "$out" || fail "AC-09 errors: $out"
 python3 - "$TW" <<'PY'
 import json, sys

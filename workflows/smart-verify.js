@@ -221,6 +221,15 @@ const adrLine = scope => scope
   ? `ADRs aceitos que casam com o diff (já calculado, não rode o adr-index): ${list(scope.adrs, 'nenhum')}. Arquivos do diff: ${list(scope.files, 'nenhum')}.`
   : `ADRs relevantes: rode \`python3 ${BIN}/adr-index.py match ${A.project_path} --dir ${A.stack.adr_dir} <arquivos>\` e leia os que voltarem.`
 
+async function lessonsFor(scope, round) {
+  if (!A.lessons_path || !scope) return A.lessons_path
+  const out = `${A.run_dir}/lessons/verify-r${round}.md`
+  const r = await exec(`mkdir -p ${A.run_dir}/lessons && printf '%s\\n' ${scope.files.map(f => `'${f.replace(/'/g, `'\\''`)}'`).join(' ')} | python3 ${BIN}/adr-index.py lessons ${A.lessons_path} > ${out} && wc -c < ${out}`,
+    { label: `lessons:r${round}`, phase: 'G1' })
+  if (r.code !== 0) return A.lessons_path
+  return Number(r.stdout.trim()) > 0 ? out : null
+}
+
 function contractBlock(contract) {
   if (!contract) return `Contrato de arquitetura: o plano não registrou mapa nem decisões; julgue contra a seção "Decisions" de ${A.plan_path}, se houver, e não declare desvios sem decisão escrita.`
   return `Contrato de arquitetura (aprovado no gate do plano; é contra ele que você julga conformidade):
@@ -230,14 +239,14 @@ Para cada decisão ou peça do mapa que o diff toca: o código segue? Desvio é 
 - Desvio sem justificativa: deviations[] com justified=false E um finding major com rule_ref "plan:<id da peça ou decisão>".`
 }
 
-function g1Prompt(reviewer, round, scope, contract, delta) {
+function g1Prompt(reviewer, round, scope, contract, delta, lessons) {
   const escopo = delta
     ? `Escopo: SÓ o que mudou desde a última revisão do G1 (reentrada da rodada ${round - 1}), \`bash ${BIN}/wf-checkpoint.sh diff ${A.project_path} ${delta}\`. O diff completo do ciclo (\`... diff ${A.project_path} ${A.base_checkpoint}\`) é contexto, não escopo.`
     : `Escopo: o diff do ciclo, \`bash ${BIN}/wf-checkpoint.sh diff ${A.project_path} ${A.base_checkpoint}\`.`
   return `Repo: ${A.project_path}
 Você é o gate G1 (arquitetural) do ciclo, lente ${reviewer}. Ignore o formato em array JSON da sua definição: devolva pela StructuredOutput com gate="G1:${reviewer}".
 ${escopo}
-Referências: spec ${A.spec_path}, plano ${A.plan_path}${A.lessons_path ? `, lessons ${A.lessons_path}` : ''}.
+Referências: spec ${A.spec_path}, plano ${A.plan_path}${lessons ? `, lessons ${lessons}` : ''}.
 ${rulesLine(scope)}
 ${adrLine(scope)}
 ${contractBlock(contract)}
@@ -346,7 +355,12 @@ async function reenter(failing, round) {
   }
   const reentry = tasks.filter(t => byTask.has(t.id)).map(t => ({
     ...t,
+    // Only a trial ends below tier0; what verify rejected goes back to the tier the task was given.
+    trial: undefined,
+    tier: RANK[t.tier] < RANK[t.tier0] ? t.tier0 : t.tier,
     title: `${t.title} (correção verify r${round})`,
+    // A finding may ask for a refactor or a clearer test, which legitimately passes on the code before the fix.
+    red_exempt: t.red_exempt || `correção do verify r${round}`,
     feedback: { mode: 'fix_in_place', findings: byTask.get(t.id) },
   }))
   if (unmapped.length) {
@@ -358,6 +372,7 @@ async function reenter(failing, round) {
       risk: 'high',
       affects: [...new Set(unmapped.map(f => f.file))],
       tests: [],
+      red_exempt: `correção do verify r${round}`,
       feedback: { mode: 'fix_in_place', findings: unmapped },
     })
   }
@@ -404,11 +419,12 @@ for (let round = 1; round <= MAX_ROUNDS + 1; round++) {
     phase('G1')
     const delta = g1Base
     const scope = await diffScope(delta || A.base_checkpoint, `r${round}`)
+    const lessons = await lessonsFor(scope, round)
     const reviewers = A.stack.g1_reviewers
     g1 = await parallel(reviewers.map(r => async () => {
       const hit = cache.g1[r]
       if (hit && hit.verdict === 'pass') return { gate: `G1:${r}`, verdict: 'pass', findings: [], deviations: hit.deviations || [], cached: true }
-      return timed(`g1:${r}`, round, () => agent(g1Prompt(r, round, scope, contract, delta),
+      return timed(`g1:${r}`, round, () => agent(g1Prompt(r, round, scope, contract, delta, lessons),
         { label: `g1:${r}:r${round}`, phase: 'G1', model: topTier(tasks), effort: 'high', agentType: r, schema: G1_VERDICT }))
     }))
     await Promise.all(reviewers.map((r, i) => g1[i] && !g1[i].cached && event(`g1:${r}:r${round}`, { role: 'g1', verdict: g1[i].verdict, count: blocking(g1[i]).length, note: r })))
