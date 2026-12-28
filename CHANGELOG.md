@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.4.0 (2026-12-28)
+
+### Features
+
+- workflows: stop the dev on a plan that breaks a rule or ADR, judge plans at medium effort (f5b95d7)
+- runner: move to agent SDK 0.3.358 and the 5.6 models (b68fffb)
+- ladder: try one tier below on a random 2 in 10 tasks (d1ada29)
+- workflows: blind the ToT judges, review grafts and scope lessons (cd5d4e1)
+- gates: require a test of the task to fail on the previous code (b9b99af)
+
+### Fixes
+
+- runner: report a stopped run as stopped and keep it out of the ladder stats (fb214a4)
+- stacks: split affects glued in one argument and survive long paths (643a32e)
+- eval: replay each case in its own repo with production permissions (eca7402)
+- runner: keep an answer delivered with unchecked auto mode calls (cb4352e)
+- runner: run haiku on a model that supports auto mode (1d01eae)
+- ladder: return rejected trials to their tier and settle bands properly (9acab59)
+- gates: keep the red proof from leaking into the tree or hiding a killed run (816c2cc)
+- checkpoint: do not miss a same-size edit made as the index is written (8cee07e)
+
 ## v0.3.0 (2026-12-27)
 
 ### Features
