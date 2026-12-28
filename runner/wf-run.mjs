@@ -27,6 +27,15 @@ export function resolveStack(args, env = process.env) {
   return { ...args, stack_origin: origin, stack: { ...profile, ...(autofix ? { autofix } : {}) } };
 }
 
+// What a stop leaves behind depends on the step it hit: an agent comes back empty, a script comes back broken.
+const STOP_REASONS = new Set(["agent_failed", "g0_failed_to_run", "g1_failed_to_run", "rollback_failed"]);
+
+function markStopped(result) {
+  if (result?.status !== "blocked" || !STOP_REASONS.has(result.reason)) return result;
+  const tasks = result.tasks?.map((t) => (t.id === result.blocked_task ? { ...t, reason: "stopped" } : t));
+  return { ...result, reason: "stopped", ...(tasks ? { tasks } : {}) };
+}
+
 export async function runWorkflow({ name, args, permissionMode = "auto", log = () => {}, queryFn, exec, agentsDir, abortController = new AbortController() }) {
   const sdk = sdkAgent({ cwd: args.project_path, permissionMode, abortController, queryFn, log, ...stackPermissions(args), ...(agentsDir ? { agentsDir } : {}) });
   const primitives = {
@@ -36,7 +45,8 @@ export async function runWorkflow({ name, args, permissionMode = "auto", log = (
     log,
   };
   const run = (n, a) => loadWorkflow(n)({ ...primitives, args: a, workflow: run });
-  const result = await run(name, args);
+  const returned = await run(name, args);
+  const result = abortController.signal.aborted ? markStopped(returned) : returned;
   return { result, calls: sdk.calls, cost_usd: sdk.cost(), out_tokens: sdk.budget.spent() };
 }
 
@@ -55,7 +65,7 @@ async function main() {
   const args = resolveStack(JSON.parse(readFileSync(values["args-file"], "utf8")));
   const out = values.out || join(args.run_dir, "workflow-result.json");
 
-  // A stop aborts the running agents; the workflow sees them come back empty and returns blocked/agent_failed.
+  // A stop aborts the running agents; the workflow sees them come back empty and returns blocked/stopped.
   const abortController = new AbortController();
   const stop = (sig) => {
     log(`${sig}: parando os agentes`);

@@ -114,6 +114,7 @@ export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModel
         if (m.type === "result") result = m;
       }
     } catch (e) {
+      if (abortController?.signal.aborted) return null;
       if (!deliveredUnchecked(result)) throw e;
     }
     const unchecked = deliveredUnchecked(result);
