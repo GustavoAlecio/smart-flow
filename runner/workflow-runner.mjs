@@ -70,9 +70,16 @@ export function agentBody(type, dir) {
 // The agents Claude Code sees: G1 reviewers come from other checkouts (e.g. claude-setup), not from this repo.
 export const AGENTS_DIR = join(process.env.CLAUDE_HOME || join(homedir(), ".claude"), "agents");
 
-// The SDK's own `haiku` is Haiku 4.5, which has no auto mode: its session silently opens in `default`, where every write
+// An SDK that maps `haiku` to Haiku 4.5 has no auto mode for it: the session silently opens in `default`, where every write
 // waits for an approval nobody can give. The variable also covers the haiku subagents a session starts.
 const MODEL_DEFAULTS = { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" };
+
+// When auto mode gives no verdict on a call, the call does not run and the SDK flags the finished turn with is_error and
+// throws after it, even though the agent delivered its answer.
+function deliveredUnchecked(result) {
+  if (result?.subtype !== "success" || !result.is_error || result.api_error_status) return 0;
+  return (result.permission_denials || []).filter((d) => d.auto_mode_unchecked).length;
+}
 
 export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModels = {}, permissionMode = "bypassPermissions", allowedTools = [], additionalDirectories = [], env = {}, abortController, queryFn, log = () => {} }) {
   let outTokens = 0;
@@ -98,22 +105,28 @@ export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModel
     const started = Date.now();
     const run = queryFn || (await import("@anthropic-ai/claude-agent-sdk")).query;
     let result = null;
-    for await (const m of run({ prompt, options })) {
-      if (m.type === "system" && m.subtype === "init" && m.permissionMode && m.permissionMode !== permissionMode) {
-        log(`${o.label || "agent"} @${m.model}: a sessao abriu em ${m.permissionMode}, nao em ${permissionMode}; parada para nao contar a falta de permissao como falha do modelo (veja --permission-mode)`);
-        break;
+    try {
+      for await (const m of run({ prompt, options })) {
+        if (m.type === "system" && m.subtype === "init" && m.permissionMode && m.permissionMode !== permissionMode) {
+          log(`${o.label || "agent"} @${m.model}: a sessao abriu em ${m.permissionMode}, nao em ${permissionMode}; parada para nao contar a falta de permissao como falha do modelo (veja --permission-mode)`);
+          break;
+        }
+        if (m.type === "result") result = m;
       }
-      if (m.type === "result") result = m;
+    } catch (e) {
+      if (!deliveredUnchecked(result)) throw e;
     }
+    const unchecked = deliveredUnchecked(result);
+    if (unchecked) log(`${o.label || "agent"} @${options.model}: ${unchecked} chamada(s) nao rodaram, sem veredito do modo auto`);
     const usage = Object.values(result?.modelUsage || {});
     const out = usage.reduce((n, u) => n + (u.outputTokens || 0), 0);
     outTokens += out;
     cost += result?.total_cost_usd || 0;
-    calls.push({ label: o.label, model: options.model, subtype: result?.subtype ?? null, out_tokens: out, cost_usd: result?.total_cost_usd || 0, turns: result?.num_turns ?? 0, ms: Date.now() - started });
+    calls.push({ label: o.label, model: options.model, models: Object.keys(result?.modelUsage || {}), session: result?.session_id, subtype: result?.subtype ?? null, out_tokens: out, cost_usd: result?.total_cost_usd || 0, turns: result?.num_turns ?? 0, ms: Date.now() - started });
     log(`${o.label || "agent"} @${options.model}: ${result?.subtype ?? "sem resultado"} (${out} tokens de saida)`);
 
     if (!result || result.terminal_reason === "api_error" || result.terminal_reason === "model_error" || String(result.terminal_reason || "").startsWith("aborted")) return null;
-    if (result.subtype !== "success" || result.is_error) throw new Error(`${o.label || "agent"}: ${result.subtype} ${result.terminal_reason || ""}`.trim());
+    if (result.subtype !== "success" || (result.is_error && !unchecked)) throw new Error(`${o.label || "agent"}: ${result.subtype} ${result.terminal_reason || ""}`.trim());
     if (!o.schema) return result.result;
     if (result.structured_output == null) throw new Error(`${o.label || "agent"}: sem structured_output`);
     return result.structured_output;

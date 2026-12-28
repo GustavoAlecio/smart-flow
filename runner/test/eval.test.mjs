@@ -54,3 +54,13 @@ test("sdkAgent: API error resolves null (workflow stops), other failures throw (
   const none = sdkAgent({ cwd: "/w", queryFn: fakeQuery(null) });
   assert.equal(await none.agent("p", {}), null);
 });
+
+test("sdkAgent: an answer delivered with unchecked auto mode calls is kept, any other flagged error still throws", async () => {
+  const query = (result) => async function* () { yield { type: "result", subtype: "success", is_error: true, total_cost_usd: 0.01, structured_output: { verdict: "pass" }, ...result }; throw new Error("Claude Code returned an error result"); };
+  const agent = (result) => sdkAgent({ cwd: "/w", queryFn: query(result) }).agent("p", { schema: {} });
+  const unchecked = { tool_name: "Bash", auto_mode_unchecked: "no_verdict" };
+  assert.deepEqual(await agent({ permission_denials: [unchecked] }), { verdict: "pass" });
+  await assert.rejects(agent({ permission_denials: [{ tool_name: "Bash" }] }), /error result/);
+  await assert.rejects(agent({ permission_denials: [unchecked], api_error_status: 529 }), /error result/);
+  await assert.rejects(agent({ permission_denials: [unchecked], structured_output: undefined }), /sem structured_output/);
+});
