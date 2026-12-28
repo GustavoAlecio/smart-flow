@@ -131,24 +131,32 @@ def trial_verdict(trial, control):
         return "manter"
     if trial["n"] < TRIAL_SAMPLES:
         return "medindo"
+    if rate < TRIAL_GOOD:
+        return "manter"
     a, b = mean(trial["costs"]), mean(control["costs"])
-    return "baixar" if rate >= TRIAL_GOOD and (a is None or b is None or a < b) else "manter"
+    if a is None or b is None:
+        return "custo não medido"
+    return "baixar" if a < b else "manter"
 
 
 def draw(project, args_file, rng=random.random):
     path = Path(args_file)
     args = json.loads(path.read_text())
-    rate = read_json(routing_path(project)).get("trial_rate", TRIAL_RATE)
+    routing = read_json(routing_path(project))
+    rate = routing.get("trial_rate", TRIAL_RATE)
+    accepted = routing.get("accepted", {})
+    # An override that is not an accepted trial raised the band because the tier below failed: that is already the answer.
+    raised = {b for b, o in routing.get("overrides", {}).items() if o != accepted.get(b)}
     seen = trials(project)
     drawn = []
     for t in args.get("tasks", []):
         t.pop("trial", None)
         tier0 = t.get("tier0")
-        if tier0 not in LADDER[1:] or t.get("tier", tier0) != tier0 or t.get("attempts") or t.get("feedback"):
+        if tier0 not in LADDER[1:] or t.get("tier", tier0) != tier0 or t.get("attempts") or t.get("feedback") or band_of(t) in raised:
             continue
         lower = LADDER[LADDER.index(tier0) - 1]
         s = seen[(band_of(t), tier0)]
-        if trial_verdict(s[lower], s["control"]) == "medindo" and rng() < rate:
+        if trial_verdict(s[lower], s["control"]) in ("medindo", "custo não medido") and rng() < rate:
             t["trial"] = lower
             drawn.append(f"{t['id']} {tier0}→{lower}")
     path.write_text(json.dumps(args, indent=2, ensure_ascii=False))
@@ -168,6 +176,7 @@ def accept(project, spec):
 
 def print_trials(project):
     rows = []
+    routing = read_json(routing_path(project)) if project else {}
     for (band, tier0), groups in sorted(trials(project).items(), key=str):
         control = groups["control"]
         for tier, s in groups.items():
@@ -176,6 +185,9 @@ def print_trials(project):
             cost = " vs ".join("n/d" if c is None else f"US$ {c:.2f}" for c in (mean(s["costs"]), mean(control["costs"])))
             base = f"{control['ok'] / control['n']:.0%} de {control['n']}" if control["n"] else "n/d"
             verdict = trial_verdict(s, control)
+            taken = routing.get("accepted", {}).get(band)
+            if taken and LADDER.index(taken["tier0"]) <= LADDER.index(tier):
+                verdict = "adotado" if routing.get("overrides", {}).get(band) == taken else "adotado, depois revertido"
             rows.append(f"| {band} | {tier0}→{tier} | {s['n']} | {s['ok'] / s['n']:.0%} | {base} | {cost} | {verdict} |")
             if verdict == "baixar" and project:
                 rows.append(f"\nPara adotar: python3 ~/.claude/smart-flow/bin/routing-stats.py --project {project} --accept {band}={tier}\n")

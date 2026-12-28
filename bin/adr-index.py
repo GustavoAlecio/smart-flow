@@ -73,7 +73,10 @@ AFFECTS = re.compile(r"\baffects:\**\s*(`[^`]+`(?:\s*,\s*`[^`]+`)*)", re.I)
 
 
 def overlaps(a, b):
-    a, b = (g + "**" if g.endswith("/") else g for g in (a, b))
+    if a == b:
+        return True
+    # A folder may come without its slash; a file with no extension is covered by the equality above.
+    a, b = (g if re.search(r"[*?\[{]", g) or Path(g).suffix else g.rstrip("/") + "/**" for g in (a, b))
     if glob_re(a).match(b) or glob_re(b).match(a):
         return True
     heads = [re.split(r"[*?\[{]", g)[0] for g in (a, b)]

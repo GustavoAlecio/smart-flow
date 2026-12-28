@@ -350,10 +350,17 @@ test('trial: work verify rejects goes back to the designated tier and stays mark
     sent = a.tasks[0]
     return { status: 'done', checkpoint: 'cp2', tasks: a.tasks.map(t => ({ id: t.id, status: 'done', tier: t.tier })), trace: [] }
   }
-  const tasks = [{ id: 'T1', tier0: 'opus', tier: 'sonnet', trial: 'sonnet', files_changed: ['lib/a.dart'] }]
+  const task = { id: 'T1', tier0: 'opus', tier: 'sonnet', trial: 'sonnet', files_changed: ['lib/a.dart'] }
+  const tasks = [task]
   const r = await verify({ args: { ...baseArgs(tasks), base_checkpoint: 'cp0', revision_start: '@/d/rev.tree' }, agent, workflow })
   assert.equal(r.status, 'verified')
   assert.equal(sent.trial, undefined)
   assert.equal(sent.tier, 'opus')
   assert.equal(r.tasks[0].trial, 'sonnet')
+
+  // The skill copies the tasks into the args and may drop the field.
+  qa = 0
+  const { trial, ...unmarked } = task
+  await verify({ args: { ...baseArgs([unmarked]), base_checkpoint: 'cp0', revision_start: '@/d/rev.tree' }, agent, workflow })
+  assert.equal(sent.tier, 'opus')
 })

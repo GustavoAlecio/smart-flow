@@ -282,7 +282,25 @@ seed 0 3; [[ "$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)" == *"| 1
 HOME="$H" python3 "$BIN/routing-stats.py" --project p --accept M:high=sonnet >/dev/null
 HOME="$H" python3 "$BIN/routing-stats.py" --project p --write >/dev/null
 python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['overrides']['M:high']['tier0'] == 'sonnet' and d['trial_rate'] == 1, d" "$H/.claude/projects/p/routing.json" || fail "accept did not survive --write"
+seed 0 1; OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)
+[[ "$OUT" == *"| adotado |"* && "$OUT" != *"--accept"* ]] || fail "an accepted trial is still suggested: $OUT"
+rm "$H/.claude/workflow/p/runs/impl-1/workflow-result.calls.json"; echo '{"trial_rate": 1}' > "$H/.claude/projects/p/routing.json"
+OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)
+[[ "$OUT" == *"| custo não medido |"* && "$OUT" != *"--accept"* ]] || fail "a trial with no cost was suggested: $OUT"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ "$(drawn)" = "T1=sonnet T5=haiku" ] || fail "a band with no cost must keep being drawn: $(drawn)"
+echo '{"trial_rate": 1, "overrides": {"M:high": {"tier0": "opus", "reason": "tier0 passou em 0% de 8 tasks"}}}' > "$H/.claude/projects/p/routing.json"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ "$(drawn)" = "T5=haiku" ] || fail "a band raised by failures is drawn again: $(drawn)"
 HOME="$H" python3 "$BIN/routing-stats.py" --project p --accept M=sonnet >/dev/null 2>&1 && fail "accept took a bad band"
+
+echo "- adr-index: lessons takes a folder without its slash, and a file with no extension"
+T=$(tmp); printf -- '- [a] um — affects: `lib/auth/**`\n- [b] dois — affects: `lib/pay`\n- [c] tres — affects: `ios/Podfile`\n' > "$T/l.md"
+les() { python3 "$BIN/adr-index.py" lessons "$T/l.md" "$1" | cut -c4; }
+[ "$(les lib/auth)" = a ] || fail "folder without slash dropped the lesson"
+[ "$(les lib/pay/x.dart)" = b ] || fail "lesson on a folder without slash dropped"
+[ "$(les ios/Podfile)" = c ] || fail "file with no extension dropped"
+[ -z "$(les lib/authors/x.dart)" ] || fail "a folder matched a longer name"
 
 echo "- current_json: update_json writes any path atomically under its own lock"
 T=$(tmp)

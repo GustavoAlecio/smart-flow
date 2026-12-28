@@ -355,9 +355,9 @@ async function reenter(failing, round) {
   }
   const reentry = tasks.filter(t => byTask.has(t.id)).map(t => ({
     ...t,
-    // What a trial tier delivered and verify rejected goes back to the tier the task was given.
+    // Only a trial ends below tier0; what verify rejected goes back to the tier the task was given.
     trial: undefined,
-    tier: t.trial && t.tier === t.trial ? t.tier0 : t.tier,
+    tier: RANK[t.tier] < RANK[t.tier0] ? t.tier0 : t.tier,
     title: `${t.title} (correção verify r${round})`,
     // A finding may ask for a refactor or a clearer test, which legitimately passes on the code before the fix.
     red_exempt: t.red_exempt || `correção do verify r${round}`,
