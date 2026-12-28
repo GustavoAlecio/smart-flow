@@ -67,10 +67,16 @@ Write the args with **Write** to `$RUN_DIR/args.json` and run in the background 
 ```
 
 ```bash
+python3 ~/.claude/smart-flow/bin/routing-stats.py --project "$PROJECT_NAME" --draw "$RUN_DIR/args.json"
+```
+
+The draw marks about 2 in 10 tasks with `trial`: they start one tier below `tier0`, and a failure there goes back to `tier0` with its full ladder. Never pick, add or remove a `trial` yourself: a chosen sample measures nothing. An error here never stops the run.
+
+```bash
 bash ~/.claude/smart-flow/bin/wf-run.sh smart-implement --args-file "$RUN_DIR/args.json"
 ```
 
-The runner runs the workflow outside the Workflow tool: agents are Agent SDK sessions in `auto` mode (`acceptEdits` on an account without it), G0 and the rollback are plain commands. Say in one line "Running `smart-implement` (N tasks, run `<RUN_ID>`); follow it in the app or `$RUN_DIR/events.jsonl`." and end the turn.
+The runner runs the workflow outside the Workflow tool: agents are Agent SDK sessions in `auto` mode (`acceptEdits` on an account without it), G0 and the rollback are plain commands. Say in one line "Running `smart-implement` (N tasks, run `<RUN_ID>`); follow it in the app or `$RUN_DIR/events.jsonl`.", naming the drawn tasks, and end the turn.
 
 ## 5. The result
 
@@ -82,7 +88,7 @@ python3 ~/.claude/smart-flow/bin/wf-report.py import-run implement --workflow-di
 bash ~/.claude/smart-flow/bin/capture-metrics.sh end implement "$PROJECT_NAME" "$PROJECT_PATH"
 ```
 
-Tick `[x]` in `tasks.md` for the `done` tasks and show one row per task: complexity, `tier0 → final`, attempts, status; then escalations and output tokens.
+Tick `[x]` in `tasks.md` for the `done` tasks and show one row per task: complexity, `tier0 → final`, attempts, status, and `trial` with its tier when drawn; then escalations and output tokens.
 
 Write a 3 to 10 line summary with **Write** to `$WF_DIR/.stage-summary.md` and run (add `--status blocked` on `backtrack` or `blocked`):
 

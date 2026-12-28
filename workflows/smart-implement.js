@@ -206,7 +206,10 @@ const results = []
 
 for (const task of A.tasks || []) {
   const tier0 = task.tier0 || TIER0[task.complexity] || 'sonnet'
-  let tier = task.tier || tier0
+  // A trial task (routing-stats.py --draw) starts one tier below tier0. Failing there must cost nothing but the attempts:
+  // the designated tier still gets its full ladder, and what the trial tier reported neither trips the breaker nor stops the run.
+  let tier = task.trial || task.tier || tier0
+  const maxAttempts = MAX_ATTEMPTS + (task.trial ? PER_TIER : 0)
   let attempts = 0
   let tierAttempts = 0
   let feedback = task.feedback || null
@@ -218,8 +221,27 @@ for (const task of A.tasks || []) {
   lessons[task.id] = await lessonsFor(task)
   let outcome = null
 
+  const escalate = async (failing, keys) => {
+    const nt = nextTier(tier)
+    const ops = await step('ops', task, attempts, tier, async () => {
+      const r = await exec(`bash ${BIN}/wf-checkpoint.sh restore ${A.project_path} ${cp}`, { label: `rollback:${task.id}`, phase: 'Ops' })
+      const ok = r.code === 0 && r.stdout.includes('restored')
+      if (ok) await exec(`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --role escalate --task ${task.id} --attempt ${attempts} --tier ${nt} --note "from ${tier}"`, { label: `event:${task.id}`, phase: 'Ops' })
+      return { ok, output: (ok ? r.stdout : r.stderr).trim().slice(-300) }
+    })
+    if (agentDown) return { status: 'blocked', reason: 'agent_failed' }
+    if (!ops || !ops.ok) return { status: 'blocked', reason: 'rollback_failed' }
+
+    escalations.push({ from: tier, to: nt, at_attempt: attempts, open: [...keys] })
+    feedback = { mode: 'fresh_start', previous_tier: tier, previous_summary: lastDev.summary, findings: failing }
+    if (tier !== task.trial) lastTierKeys = keys
+    tier = nt
+    tierAttempts = 0
+    return null
+  }
+
   while (!outcome) {
-    if (attempts >= MAX_ATTEMPTS) { outcome = { status: 'blocked', reason: 'max_attempts' }; break }
+    if (attempts >= maxAttempts) { outcome = { status: 'blocked', reason: 'max_attempts' }; break }
     attempts++; tierAttempts++
     log(`${task.id} tentativa ${attempts} @ ${tier}`)
 
@@ -231,6 +253,12 @@ for (const task of A.tasks || []) {
     // A dev that ends without the structured result may still have done the work: let the gates judge the diff.
     const devReported = !!dev
     lastDev = dev || { status: 'done', summary: 'dev sem resultado estruturado; gates julgaram o diff', files_changed: [], decisions: [] }
+    if (lastDev.status === 'blocked' && tier === task.trial) {
+      const refusal = { gate: 'DEV', id: 'DEV-BLOCKED', severity: 'major', file: '', rule_ref: 'blocked', message: lastDev.blocked_reason || lastDev.summary }
+      history.push({ attempt: attempts, tier, failing: [refusal] })
+      outcome = await escalate([refusal], new Set([fkey(refusal)]))
+      continue
+    }
     if (lastDev.status === 'blocked') { outcome = { status: 'backtrack', reason: lastDev.blocked_reason }; break }
 
     const g0 = await step('g0', task, attempts, tier, async () => {
@@ -275,26 +303,12 @@ for (const task of A.tasks || []) {
     }
 
     const repeatedAcrossTiers = [...keys].some(k => lastTierKeys.has(k))
-    const nt = nextTier(tier)
-    if (nt === 'human' || repeatedAcrossTiers) {
+    if (nextTier(tier) === 'human' || repeatedAcrossTiers) {
       outcome = { status: 'blocked', reason: repeatedAcrossTiers ? 'same_failure_across_tiers' : 'ladder_exhausted' }
       break
     }
 
-    const ops = await step('ops', task, attempts, tier, async () => {
-      const r = await exec(`bash ${BIN}/wf-checkpoint.sh restore ${A.project_path} ${cp}`, { label: `rollback:${task.id}`, phase: 'Ops' })
-      const ok = r.code === 0 && r.stdout.includes('restored')
-      if (ok) await exec(`python3 ${BIN}/wf-event.py log --run-dir ${A.run_dir} --role escalate --task ${task.id} --attempt ${attempts} --tier ${nt} --note "from ${tier}"`, { label: `event:${task.id}`, phase: 'Ops' })
-      return { ok, output: (ok ? r.stdout : r.stderr).trim().slice(-300) }
-    })
-    if (agentDown) { outcome = { status: 'blocked', reason: 'agent_failed' }; break }
-    if (!ops || !ops.ok) { outcome = { status: 'blocked', reason: 'rollback_failed' }; break }
-
-    escalations.push({ from: tier, to: nt, at_attempt: attempts, open: [...keys] })
-    feedback = { mode: 'fresh_start', previous_tier: tier, previous_summary: lastDev.summary, findings: failing }
-    lastTierKeys = keys
-    tier = nt
-    tierAttempts = 0
+    outcome = await escalate(failing, keys)
   }
 
   const rec = {
@@ -302,7 +316,9 @@ for (const task of A.tasks || []) {
     complexity: task.complexity,
     risk: task.risk || 'low',
     tier0,
-    tier,
+    // A trial the run could not finish is not the tier the task reached: a resumed run starts at tier0.
+    tier: outcome.status !== 'done' && tier === task.trial ? tier0 : tier,
+    ...(task.trial ? { trial: task.trial } : {}),
     attempts: (task.attempts || 0) + attempts,
     escalations,
     status: outcome.status,

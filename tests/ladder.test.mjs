@@ -298,3 +298,62 @@ test('agents get only the lessons that apply, and the whole file when the filter
   assert.match(cmds['lessons:r1'], /'lib\/a\.dart' \| python3 .* lessons \/l\.md > \/d\/lessons\/verify-r1\.md/)
   assert.ok(Object.entries(prompts).filter(([l]) => l.startsWith('g1')).every(([, p]) => p.includes('lessons /d/lessons/verify-r1.md')))
 })
+
+test('trial: starts one tier below, and a failure there leaves the designated tier its full ladder', async () => {
+  const devs = []
+  let g1 = 0
+  const agent = async (_p, o) => {
+    if (o.label.startsWith('dev')) { devs.push(o.model); return { status: 'done', summary: 's', files_changed: ['lib/a.dart'] } }
+    if (o.label.startsWith('g0')) return pass('G0')
+    if (o.label.startsWith('rollback')) return { ok: true, output: 'restored 1 path(s)' }
+    return ++g1 <= 5 ? fail('G1', 'lib/a.dart', g1 <= 4 ? 'same' : 'other') : pass('G1')
+  }
+  const task = { id: 'T1', complexity: 'M', risk: 'high', tier0: 'opus', tier: 'opus', trial: 'sonnet' }
+  const r = await implement({ args: baseArgs([task]), agent })
+  assert.equal(r.status, 'done')
+  assert.deepEqual(devs, ['sonnet', 'sonnet', 'opus', 'opus', 'fable', 'fable'])
+  assert.equal(r.tasks[0].trial, 'sonnet')
+  assert.equal(r.tasks[0].tier0, 'opus')
+})
+
+test('trial: a blocked answer escalates instead of stopping the run; a crash hands back the designated tier', async () => {
+  const devs = []
+  const agent = async (_p, o) => {
+    if (o.label.startsWith('dev')) {
+      devs.push(o.model)
+      return o.model === 'sonnet' ? { status: 'blocked', summary: 's', files_changed: [], blocked_reason: 'too hard' } : { status: 'done', summary: 's', files_changed: ['lib/a.dart'] }
+    }
+    if (o.label.startsWith('g0')) return pass('G0')
+    if (o.label.startsWith('rollback')) return { ok: true, output: 'restored 0 path(s)' }
+    return pass('G1')
+  }
+  const task = { id: 'T1', complexity: 'M', risk: 'high', tier0: 'opus', tier: 'opus', trial: 'sonnet' }
+  const r = await implement({ args: baseArgs([task]), agent })
+  assert.equal(r.status, 'done')
+  assert.deepEqual(devs, ['sonnet', 'opus'])
+  assert.equal(r.tasks[0].escalations.length, 1)
+
+  const c = await implement({ args: baseArgs([task]), agent: async (p, o) => (o.label.startsWith('dev') ? null : agent(p, o)) })
+  assert.equal(c.reason, 'agent_failed')
+  assert.equal(c.tasks[0].tier, 'opus')
+})
+
+test('trial: work verify rejects goes back to the designated tier and stays marked', async () => {
+  let qa = 0
+  const agent = async (_p, o) => {
+    if (o.label.startsWith('g1')) return pass('G1')
+    const failed = ++qa === 1
+    return { gate: 'G2', verdict: failed ? 'fail' : 'pass', criteria: [{ criterion: 'c1', status: failed ? 'FAIL' : 'PASS', evidence: 'e' }], findings: failed ? [{ id: 'Q1', severity: 'major', file: 'lib/a.dart', message: 'm' }] : [] }
+  }
+  let sent
+  const workflow = async (_n, a) => {
+    sent = a.tasks[0]
+    return { status: 'done', checkpoint: 'cp2', tasks: a.tasks.map(t => ({ id: t.id, status: 'done', tier: t.tier })), trace: [] }
+  }
+  const tasks = [{ id: 'T1', tier0: 'opus', tier: 'sonnet', trial: 'sonnet', files_changed: ['lib/a.dart'] }]
+  const r = await verify({ args: { ...baseArgs(tasks), base_checkpoint: 'cp0', revision_start: '@/d/rev.tree' }, agent, workflow })
+  assert.equal(r.status, 'verified')
+  assert.equal(sent.trial, undefined)
+  assert.equal(sent.tier, 'opus')
+  assert.equal(r.tasks[0].trial, 'sonnet')
+})

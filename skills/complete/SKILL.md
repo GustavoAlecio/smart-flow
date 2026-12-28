@@ -52,7 +52,7 @@ Read the cycle's `trace.jsonl` files. A finding becomes a lesson when the same `
 python3 ~/.claude/smart-flow/bin/routing-stats.py --project "$PROJECT_NAME" --write
 ```
 
-Show the table and the `tier0` suggestions that changed. `Candidatos a tier menor` is information: show it, never apply it as an override.
+Show the table and the `tier0` suggestions that changed. `Candidatos a tier menor` is information: show it, never apply it as an override. Show the trial table too when there is one. A `baixar` verdict comes with the `--accept` command: show it for the user to decide, never run it on your own.
 
 ## 6. QA script and real data
 

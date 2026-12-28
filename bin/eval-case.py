@@ -23,7 +23,7 @@ import stacks  # noqa: E402
 
 HOME = Path.home() / ".claude"
 CASES = HOME / "evals" / "cases"
-TASK_RESET = ("tier", "attempts", "feedback", "status", "escalations")
+TASK_RESET = ("tier", "trial", "attempts", "feedback", "status", "escalations")
 
 
 def git(repo, *args, check=True):

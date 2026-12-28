@@ -242,6 +242,48 @@ OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p --write)
 [ "$(echo "$OUT" | grep '^{')" = '{"name": "M-high-sonnet", "tier0_map": {"M:high": "sonnet"}}' ] || fail "routing-stats candidates: $OUT"
 python3 -c "import json,sys; assert json.load(open(sys.argv[1]))['overrides'] == {}" "$H/.claude/projects/p/routing.json" || fail "a candidate became an override"
 
+echo "- routing-stats.py: the draw picks fresh tasks only, and trials decide a band without polluting its rate"
+H=$(tmp); mkdir -p "$H/.claude/projects/p"; echo '{"trial_rate": 1}' > "$H/.claude/projects/p/routing.json"
+cat > "$H/args.json" <<'JSON'
+{"tasks": [{"id": "T1", "complexity": "M", "risk": "high", "tier0": "opus", "tier": "opus", "attempts": 0},
+ {"id": "T2", "complexity": "S", "risk": "low", "tier0": "haiku", "tier": "haiku"},
+ {"id": "T3", "complexity": "M", "risk": "low", "tier0": "sonnet", "tier": "opus"},
+ {"id": "T4", "complexity": "M", "risk": "low", "tier0": "sonnet", "tier": "sonnet", "attempts": 2},
+ {"id": "T5", "complexity": "M", "risk": "low", "tier0": "sonnet", "tier": "sonnet", "trial": "opus"}]}
+JSON
+drawn() { python3 -c "import json,sys; print(' '.join(t['id']+'='+t['trial'] for t in json.load(open(sys.argv[1]))['tasks'] if 'trial' in t))" "$H/args.json"; }
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ "$(drawn)" = "T1=sonnet T5=haiku" ] || fail "draw: $(drawn)"
+echo '{"trial_rate": 0}' > "$H/.claude/projects/p/routing.json"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ -z "$(drawn)" ] || fail "trial_rate 0 must draw nothing: $(drawn)"
+seed() { python3 - "$H/.claude/workflow/p/runs" "$1" "$2" <<'PY2'
+import json, sys
+from pathlib import Path
+runs, back, cost = Path(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
+t = lambda i, **k: {"id": i, "complexity": "M", "risk": "high", "tier0": "opus", "tier": "opus", "status": "done", "attempts": 1, "escalations": [], **k}
+tasks = [t(f"T{i}", trial="sonnet", tier="sonnet") for i in range(20)] + [t(f"C{i}") for i in range(20)]
+tasks.append(t("X", trial="sonnet", status="blocked"))
+(runs / "impl-1").mkdir(parents=True, exist_ok=True); (runs / "verify-1").mkdir(exist_ok=True)
+(runs / "impl-1/result.json").write_text(json.dumps({"tasks": tasks}))
+(runs / "impl-1/workflow-result.calls.json").write_text(json.dumps({"calls": [{"label": f"dev:{x['id']}#1@m", "cost_usd": cost if "trial" in x else 2} for x in tasks]}))
+(runs / "verify-1/result.json").write_text(json.dumps({"tasks": tasks, "trace": [{"stage": "verify-reentry", "role": "dev", "task": f"T{i}"} for i in range(back)]}))
+PY2
+}
+echo '{"trial_rate": 1}' > "$H/.claude/projects/p/routing.json"
+seed 2 1
+OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p --write)
+[[ "$OUT" == *"| M:high | opus→sonnet | 20 | 90% | 100% de 20 | US\$ 1.00 vs US\$ 2.00 | baixar |"* ]] || fail "trial table: $OUT"
+python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['bands'][0]['n'] == 20 and d['overrides'] == {}, d" "$H/.claude/projects/p/routing.json" || fail "trials leaked into the band"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --draw "$H/args.json" >/dev/null
+[ "$(drawn)" = "T5=haiku" ] || fail "a settled band is still drawn: $(drawn)"
+seed 3 1; [[ "$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)" == *"| 85% |"*"| manter |"* ]] || fail "verify rework must count against the trial"
+seed 0 3; [[ "$(HOME="$H" python3 "$BIN/routing-stats.py" --project p)" == *"| 100% |"*"| manter |"* ]] || fail "a dearer trial must not win"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --accept M:high=sonnet >/dev/null
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --write >/dev/null
+python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert d['overrides']['M:high']['tier0'] == 'sonnet' and d['trial_rate'] == 1, d" "$H/.claude/projects/p/routing.json" || fail "accept did not survive --write"
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --accept M=sonnet >/dev/null 2>&1 && fail "accept took a bad band"
+
 echo "- current_json: update_json writes any path atomically under its own lock"
 T=$(tmp)
 HOME="$HOME_BIN_SHIM" python3 - "$T" <<'PY2'

@@ -48,6 +48,7 @@ Rules the workflow enforces in code, not in a prompt:
 
 - **Retry vs. escalate.** A retry on the same tier keeps the diff and fixes the reported findings. An escalation restores the task checkpoint and the next model starts clean, with a summary of what the previous one got wrong.
 - **Circuit breaker.** If the same finding (`gate:file:rule_ref`) is still open after two different tiers, the problem is the spec or the plan, not model capability. The run stops instead of paying for the next tier.
+- **Trial draw.** About 2 in 10 tasks start one tier below their `tier0` (`trial`, see Telemetry). A failure there restores the checkpoint and gives `tier0` its full ladder: the trial adds its own 2 attempts to the cap, does not feed the circuit breaker, and a `blocked` answer from the trial tier escalates instead of stopping the run.
 - **Caps.** 5 attempts per task in each run, 2 per tier (`max_attempts`, `per_tier`). A task that starts on `haiku` and uses both attempts on every tier runs out before `fable`; it gets there by starting higher.
 - **G1 is never weaker than the implementer.** It runs on `max(opus, implementer tier)`. G2 runs on sonnet. An `inconclusive` G2 is not re-run on a bigger model: in the Flutter stack the app is started by a script before G2 (step 4), so what used to come back inconclusive is now an environment failure of one target.
 - **Only `critical`/`major` block.** `minor`/`nit` are reported and never enter the loop.
@@ -210,6 +211,8 @@ Each run writes to `~/.claude/workflow/<project>/runs/<run-id>/`:
 - `trace.jsonl` + `result.json`: the canonical record the workflow returns, persisted by the skill.
 
 `bin/routing-stats.py` aggregates every implement run, active and archived, into tier0 pass rates per complexity × risk. It suggests overrides once a bucket has at least 5 samples and passes on tier0 less than half the time. A bucket with at least 20 samples and 95% on tier0 is printed as a candidate for the tier below, with the eval variant to measure it; it is never written as an override.
+
+What the tier below would do is measured on real work. `/implement` runs `routing-stats.py --project P --draw args.json`, which marks each fresh task that did not start on haiku with a 20% chance of `trial`. The gates are the same, G1 on opus included. A trial delivers when the task is done on the drawn tier and `/verify` never sends it back; the table compares that and the cost per task (dev plus task G1, from `workflow-result.calls.json`) with the tasks that ran on the normal tier. After 20 trials in a band, 90% delivered at a lower cost reads `baixar`, anything else `manter`; under 60% after 10 reads `manter` early. Either verdict ends the draw for that band. `--accept M:high=sonnet` adopts a result, and only the user runs it; if the accepted tier then passes less than half the time, the usual override raises it again. Trials stay out of the bands' own rates. Set `"trial_rate"` in the project's `routing.json` to change the rate, `0` to turn it off. Evals and verify re-entries never draw.
 
 ## Evals
 
