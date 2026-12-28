@@ -1859,6 +1859,60 @@ echo "$OUT" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['dtd
 bash "$BIN/g2-launch.sh" stop "$T/app.pid"
 [ ! -e "$T/app.pid" ] || fail "g2-launch stop leaves the pid file"
 
+echo "- g2-launch: --launch-config runs what the editor would, and a config it cannot run stops before flutter"
+T=$(cd "$(tmp)" && pwd -P); mkdir -p "$T/.git" "$T/.vscode" "$T/apps/shop/lib" "$T/apps/admin/lib"
+touch "$T/apps/shop/lib/main.dart" "$T/apps/shop/lib/main_qa.dart" "$T/apps/admin/lib/main.dart"
+cat > "$T/.vscode/launch.json" <<'JSON'
+{
+  // "name": "[QA] Main" in a comment is not a config
+  "configurations": [
+    {"name": "[QA] Main", "program": "apps/shop/lib/main_qa.dart", "toolArgs": ["--flavor", "qa"],
+     "args": ["--dart-define=URL=https://qa.example.com/a?b=[1,]", "--dart-define=KEY=s3 cr\"et", "-d", "chrome",], /* trailing */},
+    {"name": "Own target", "program": "${workspaceFolder}/apps/shop/lib/main_qa.dart", "args": ["--target=lib/main.dart"]},
+    {"name": "Folder", "program": "apps/shop", "args": ["--dart-define", "ROOT=${workspaceFolder}/x"]},
+    {"name": "No program", "cwd": "apps/shop", "args": ["--flavor", "dev"]},
+    {"name": "Open file", "program": "${file}"},
+    {"name": "Gone", "program": "apps/shop/lib/none.dart", "args": ["--dart-define=KEY=s3cret"]},
+    {"name": "Admin", "program": "apps/admin/lib/main.dart"},
+  ],
+}
+JSON
+cat > "$T/flutter" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$0.argv"
+for a in "$@"; do [ "$prev" = --pid-file ] && echo $$ > "$a"; prev=$a; done
+echo "The Dart Tooling Daemon is available at: ws://127.0.0.1:9100/abc="
+sleep 30
+SH
+chmod +x "$T/flutter"
+launched() {
+  rm -f "$T/flutter.argv"
+  OUT=$(bash "$BIN/g2-launch.sh" start "$T/apps/shop" "$T/app.pid" "$T/app.log" 20 "$T/flutter" "$@"); RC=$?
+  bash "$BIN/g2-launch.sh" stop "$T/app.pid"
+  ARGV=$(sed '/^--pid-file$/,$d' "$T/flutter.argv" 2>/dev/null | tail -n +3 | tr '\n' '|')
+}
+launched -d dev1 "--launch-config=[QA] Main" || true
+[ "$ARGV" = '-d|dev1|--flavor|qa|--dart-define=URL=https://qa.example.com/a?b=[1,]|--dart-define=KEY=s3 cr"et|-t|lib/main_qa.dart|' ] || fail "launch config: $ARGV $OUT"
+launched -d dev1 "--launch-config=Own target" || true
+[ "$ARGV" = '-d|dev1|--target=lib/main.dart|' ] || fail "the config's own target wins over program: $ARGV $OUT"
+launched -d dev1 -t lib/main.dart "--launch-config=[QA] Main" || true
+[[ "$ARGV" == '-d|dev1|-t|lib/main.dart|'* && "$ARGV" != *main_qa* ]] || fail "an explicit target wins over program: $ARGV $OUT"
+launched -d dev1 --launch-config=Folder || true
+[ "$ARGV" = "-d|dev1|--dart-define|ROOT=$T/x|" ] || fail "folder program and workspaceFolder: $ARGV $OUT"
+launched -d dev1 "--launch-config=No program" || true
+[ "$ARGV" = '-d|dev1|--flavor|dev|' ] || fail "no program: $ARGV $OUT"
+for c in "Open file" Gone Admin Unknown; do
+  launched -d dev1 "--launch-config=$c" && fail "$c must not launch"
+  [ "$RC" = 1 ] && [ ! -e "$T/flutter.argv" ] && [[ "$OUT" != *s3* ]] || fail "$c: rc=$RC $OUT"
+  echo "$OUT" | python3 -c "import json,sys; r=json.load(sys.stdin); assert r['status']=='env_failed' and sys.argv[1] in r['log_tail'], r" "$c" || fail "$c without a reason: $OUT"
+done
+mkdir -p "$T/apps/shop/.vscode"; echo '{"configurations": [{"name": "[QA] Main", "program": "lib/main.dart"}]}' > "$T/apps/shop/.vscode/launch.json"
+launched -d dev1 "--launch-config=[QA] Main" || true
+[ "$ARGV" = '-d|dev1|-t|lib/main.dart|' ] || fail "the closest launch.json wins: $ARGV $OUT"
+echo '{"configurations": [{"name": "x", "args": ["--dart-define=KEY=s3cret"' > "$T/apps/shop/.vscode/launch.json"
+launched -d dev1 "--launch-config=x" && fail "a broken launch.json must not launch"
+[[ "$OUT" == *env_failed* && "$OUT" != *s3cret* ]] || fail "broken launch.json: $OUT"
+
 echo "- plan-contract: map and decisions from the plan gate, {} without a report"
 W=$(tmp)
 [ "$(python3 "$BIN/plan-contract.py" --workflow-dir "$W")" = "{}" ] || fail "plan-contract without report"
