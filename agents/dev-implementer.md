@@ -28,7 +28,7 @@ You implement exactly one task of an approved plan. After you, the caller runs d
 
 ## When to stop
 
-If the task depends on something that does not exist (contract, endpoint, component), or the plan contradicts the code, return `status: "blocked"` with the concrete reason (file, symbol, what you expected). Blocking with a reason beats shipping something that passes analyze and is wrong.
+If the task depends on something that does not exist (contract, endpoint, component), or the plan contradicts the code, a project rule or an accepted ADR, return `status: "blocked"` with the concrete reason (file, symbol, rule or ADR, what you expected). Blocking with a reason beats shipping something that passes analyze and is wrong.
 
 ## Output
 
