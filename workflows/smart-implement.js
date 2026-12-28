@@ -168,7 +168,7 @@ Implemente SOMENTE esta task, seguindo o plano. Crie os testes listados se ainda
 - Ao menos um teste novo ou alterado precisa falhar no código anterior à task: o G0 reverte a produção e confere. Teste que protege comportamento preservado pode passar lá. ${task.red_exempt ? `Esta task está isenta: ${task.red_exempt}` : 'Se a task preserva comportamento (refactor) e isso é impossível, devolva "blocked" pedindo red_exempt.'}
 - Não commite, não faça stash, não mude de branch.
 - Não rode format/analyze como gate final: o G0 roda depois de você, de forma determinística.
-- Se o plano for inviável para esta task (contrato inexistente, premissa falsa), pare e devolva status "blocked" com blocked_reason concreto — não force.
+- Se o plano for inviável para esta task (contrato inexistente, premissa falsa, conflito com uma rule ou um ADR accepted), pare e devolva status "blocked" com blocked_reason concreto — não force.
 - "decisions": decisões não-óbvias que tomou e que podem merecer ADR.${fb}`
 }
 

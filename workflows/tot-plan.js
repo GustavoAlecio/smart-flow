@@ -116,7 +116,7 @@ Verifique no código as afirmações que pesam na nota — não confie no texto 
 Aponte em graft as ideias de perdedores que valem enxertar no vencedor.
 
 ${listing(j % 2 ? [...entries].reverse() : entries)}`,
-    { label: `judge:${j + 1}`, phase: 'Judge', model: 'opus', effort: 'high', schema: SCORES })))
+    { label: `judge:${j + 1}`, phase: 'Judge', model: 'opus', effort: 'medium', schema: SCORES })))
 
 const judges = judgeRuns.map((r, j) => r && { persona: PERSONAS[j], ...r }).filter(Boolean)
 if (!judges.length) return { status: 'failed', reason: 'no_judges', candidates: candidates.map(c => c.angle) }
