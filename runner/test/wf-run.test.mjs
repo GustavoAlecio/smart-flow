@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveStack, runWorkflow } from "../wf-run.mjs";
-import { AGENTS_DIR, agentBody, shExec, stackPermissions } from "../workflow-runner.mjs";
+import { AGENTS_DIR, agentBody, sdkAgent, shExec, stackPermissions } from "../workflow-runner.mjs";
 
 function agentsDir(...names) {
   const dir = mkdtempSync(join(tmpdir(), "wf-agents-"));
@@ -125,4 +125,37 @@ test("stackPermissions: wrappers from SMART_FLOW_CMD_WRAPPERS repeat every rule 
     if (prev === undefined) delete process.env.SMART_FLOW_CMD_WRAPPERS; else process.env.SMART_FLOW_CMD_WRAPPERS = prev;
   }
   assert.ok(!stackPermissions(args, []).allowedTools.some((t) => t.startsWith("Bash(rtk ")));
+});
+
+test("sdkAgent: haiku defaults to a model with auto mode, and the user's own choice wins", async () => {
+  const seen = [];
+  const queryFn = ({ options }) => (async function* () {
+    seen.push(options.env.ANTHROPIC_DEFAULT_HAIKU_MODEL);
+    yield { type: "result", subtype: "success", is_error: false, result: "ok" };
+  })();
+  const prev = process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL;
+  try {
+    delete process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL;
+    await sdkAgent({ cwd: "/", queryFn }).agent("p", { model: "haiku" });
+    process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL = "mine";
+    await sdkAgent({ cwd: "/", queryFn }).agent("p", { model: "haiku" });
+  } finally {
+    if (prev === undefined) delete process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL; else process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL = prev;
+  }
+  assert.deepEqual(seen, ["claude-haiku-5-5", "mine"]);
+});
+
+test("sdkAgent: a session that opens in another permission mode is stopped, not judged", async () => {
+  let worked = 0;
+  const session = (mode) => () => (async function* () {
+    yield { type: "system", subtype: "init", model: "m", permissionMode: mode };
+    worked++;
+    yield { type: "result", subtype: "success", is_error: false, result: "ok" };
+  })();
+  const lines = [];
+  const run = (mode) => sdkAgent({ cwd: "/", permissionMode: "auto", queryFn: session(mode), log: (l) => lines.push(l) }).agent("p", { label: "dev:T1" });
+  assert.equal(await run("default"), null);
+  assert.equal(worked, 0);
+  assert.match(lines[0], /dev:T1 @m: a sessao abriu em default, nao em auto/);
+  assert.equal(await run("auto"), "ok");
 });

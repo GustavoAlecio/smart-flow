@@ -70,6 +70,10 @@ export function agentBody(type, dir) {
 // The agents Claude Code sees: G1 reviewers come from other checkouts (e.g. claude-setup), not from this repo.
 export const AGENTS_DIR = join(process.env.CLAUDE_HOME || join(homedir(), ".claude"), "agents");
 
+// The SDK's own `haiku` is Haiku 4.5, which has no auto mode: its session silently opens in `default`, where every write
+// waits for an approval nobody can give. The variable also covers the haiku subagents a session starts.
+const MODEL_DEFAULTS = { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5" };
+
 export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModels = {}, permissionMode = "bypassPermissions", allowedTools = [], additionalDirectories = [], env = {}, abortController, queryFn, log = () => {} }) {
   let outTokens = 0;
   let cost = 0;
@@ -84,7 +88,7 @@ export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModel
       allowDangerouslySkipPermissions: permissionMode === "bypassPermissions",
       settingSources: ["user", "project"],
       systemPrompt: { type: "preset", preset: "claude_code", ...(append ? { append } : {}) },
-      env: { ...process.env, ...env },
+      env: { ...MODEL_DEFAULTS, ...process.env, ...env },
       ...(allowedTools.length ? { allowedTools } : {}),
       ...(additionalDirectories.length ? { additionalDirectories } : {}),
       ...(o.schema ? { outputFormat: { type: "json_schema", schema: o.schema } } : {}),
@@ -94,7 +98,13 @@ export function sdkAgent({ cwd, agentsDir = AGENTS_DIR, modelMap = {}, roleModel
     const started = Date.now();
     const run = queryFn || (await import("@anthropic-ai/claude-agent-sdk")).query;
     let result = null;
-    for await (const m of run({ prompt, options })) if (m.type === "result") result = m;
+    for await (const m of run({ prompt, options })) {
+      if (m.type === "system" && m.subtype === "init" && m.permissionMode && m.permissionMode !== permissionMode) {
+        log(`${o.label || "agent"} @${m.model}: a sessao abriu em ${m.permissionMode}, nao em ${permissionMode}; parada para nao contar a falta de permissao como falha do modelo (veja --permission-mode)`);
+        break;
+      }
+      if (m.type === "result") result = m;
+    }
     const usage = Object.values(result?.modelUsage || {});
     const out = usage.reduce((n, u) => n + (u.outputTokens || 0), 0);
     outTokens += out;
