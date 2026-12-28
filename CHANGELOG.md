@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.1 (2026-12-28)
+
+### Fixes
+
+- verify: keep dart-define secrets out of the launch cache (b106e0e)
+
 ## v0.4.0 (2026-12-28)
 
 ### Features
