@@ -100,6 +100,7 @@ Backtracks and blockers come in through `import-run`; use `decision` only for yo
 
 - **done**: `status: "implemented"`, then `/verify` (with the autopilot off, offer it first).
 - **backtrack**: the implementer found the plan infeasible at `blocked_task`. Show the `reason`, propose the change to `plan.md` (and `spec.md` if needed) and ask, a hard stop even with the autopilot on: "Apply the change (Recommended)", "Adjust", "Reject". Approved: record it in `backtracks` and run `/implement` again; it resumes from the pending tasks.
+- **blocked** with `reason` `stopped`: someone stopped the run; there is no diagnosis. Say which tasks were done; `/implement` resumes from the pending ones.
 - **blocked**: the ladder ran out, the same failure repeated across tiers, or a gate broke. Show the `reason` and the `diagnosis` hypotheses by confidence (lens, hypothesis, evidence, action). Hard stop: ask between fixing the spec (`/challenge-spec`), replanning (`/plan`), fixing the environment and resuming (`/implement`), or taking the task by hand.
 
 Never implement a task in the main context to speed things up: it bypasses the ladder and the telemetry. Never commit; the checkpoint is a tree object, not a commit.

@@ -242,6 +242,19 @@ OUT=$(HOME="$H" python3 "$BIN/routing-stats.py" --project p --write)
 [ "$(echo "$OUT" | grep '^{')" = '{"name": "M-high-sonnet", "tier0_map": {"M:high": "sonnet"}}' ] || fail "routing-stats candidates: $OUT"
 python3 -c "import json,sys; assert json.load(open(sys.argv[1]))['overrides'] == {}" "$H/.claude/projects/p/routing.json" || fail "a candidate became an override"
 
+echo "- routing-stats.py: a run stopped by hand or a broken gate says nothing about the tier"
+H=$(tmp); mkdir -p "$H/.claude/projects/p" "$H/.claude/workflow/p/runs/impl-1"
+python3 - "$H/.claude/workflow/p/runs/impl-1/result.json" <<'PY'
+import json, sys
+def t(i, status, reason=None, esc=()):
+    return {"id": i, "complexity": "L", "risk": "high", "tier0": "opus", "tier": "opus", "attempts": 1, "status": status, "reason": reason, "escalations": list(esc)}
+up = {"from": "opus", "to": "fable", "at_attempt": 2, "open": []}
+json.dump({"tasks": [t("OK", "done"), t("S", "blocked", "stopped"), t("A", "blocked", "agent_failed"), t("G", "blocked", "g0_failed_to_run"),
+    t("UP", "blocked", "stopped", [up]), t("OUT", "blocked", "ladder_exhausted")]}, open(sys.argv[1], "w"))
+PY
+HOME="$H" python3 "$BIN/routing-stats.py" --project p --write >/dev/null
+python3 -c "import json,sys; b=json.load(open(sys.argv[1]))['bands'][0]; assert (b['n'], b['pass_tier0'], b['blocked']) == (3, 1, 2), b" "$H/.claude/projects/p/routing.json" || fail "a stop counted against the tier"
+
 echo "- routing-stats.py: the draw picks fresh tasks only, and trials decide a band without polluting its rate"
 H=$(tmp); mkdir -p "$H/.claude/projects/p"; echo '{"trial_rate": 1}' > "$H/.claude/projects/p/routing.json"
 cat > "$H/args.json" <<'JSON'

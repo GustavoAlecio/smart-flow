@@ -159,3 +159,48 @@ test("sdkAgent: a session that opens in another permission mode is stopped, not 
   assert.match(lines[0], /dev:T1 @m: a sessao abriu em default, nao em auto/);
   assert.equal(await run("auto"), "ok");
 });
+
+const STOP_ARGS = { project_path: "/r", run_dir: "/d", stack_name: "flutter", stack: STACK, checkpoint: "cp0", plan_path: "p", spec_path: "s", tasks: [{ id: "T1", complexity: "S" }, { id: "T2", complexity: "S" }] };
+
+test("runWorkflow: a stop in the middle of an agent ends as stopped, with no gate and no diagnosis", async () => {
+  const abortController = new AbortController();
+  const queryFn = () => (async function* () {
+    abortController.abort();
+    throw new Error("Claude Code process aborted by user");
+  })();
+  const ran = [];
+  const exec = async (_cmd, o) => { ran.push(o.label); return { code: 0, stdout: "", stderr: "" }; };
+  const r = await runWorkflow({ name: "smart-implement", args: STOP_ARGS, queryFn, exec, abortController, agentsDir: agentsDir("dev-implementer") });
+  assert.equal(r.result.status, "blocked");
+  assert.equal(r.result.reason, "stopped");
+  assert.deepEqual(r.result.tasks.map((t) => [t.id, t.status, t.reason ?? null]), [["T1", "blocked", "stopped"], ["T2", "pending", null]]);
+  assert.ok(!ran.some((l) => l.startsWith("g0")), ran.join());
+  assert.deepEqual(r.result.diagnosis, []);
+});
+
+test("runWorkflow: a stop in the middle of G0 is a stop, not a broken gate", async () => {
+  const abortController = new AbortController();
+  const labels = [];
+  const queryFn = () => (async function* () {
+    labels.push("agent");
+    if (abortController.signal.aborted) throw new Error("Claude Code process aborted by user");
+    yield { type: "result", subtype: "success", is_error: false, structured_output: { status: "done", summary: "s", files_changed: ["a.dart"] }, modelUsage: {}, total_cost_usd: 0, num_turns: 1 };
+  })();
+  const exec = async (_cmd, o) => {
+    if (!o.label.startsWith("g0")) return { code: 0, stdout: "", stderr: "" };
+    abortController.abort();
+    return { code: 1, stdout: "", stderr: "The operation was aborted" };
+  };
+  const r = await runWorkflow({ name: "smart-implement", args: STOP_ARGS, queryFn, exec, abortController, agentsDir: agentsDir("dev-implementer") });
+  assert.equal(r.result.reason, "stopped");
+  assert.equal(r.result.tasks[0].reason, "stopped");
+});
+
+test("runWorkflow: without a stop, a gate that breaks keeps its own reason", async () => {
+  const queryFn = () => (async function* () {
+    yield { type: "result", subtype: "success", is_error: false, structured_output: { status: "done", summary: "s", files_changed: ["a.dart"] }, modelUsage: {}, total_cost_usd: 0, num_turns: 1 };
+  })();
+  const exec = async (_cmd, o) => (o.label.startsWith("g0") ? { code: 1, stdout: "", stderr: "boom" } : { code: 0, stdout: "", stderr: "" });
+  const r = await runWorkflow({ name: "smart-implement", args: STOP_ARGS, queryFn, exec, agentsDir: agentsDir("dev-implementer") });
+  assert.equal(r.result.reason, "g0_failed_to_run");
+});

@@ -35,6 +35,7 @@ TRIAL_SAMPLES = 20
 TRIAL_GOOD = 0.9
 TRIAL_GIVE_UP_SAMPLES = 10
 TRIAL_BAD = 0.6
+NO_VERDICT = {"stopped", "agent_failed", "g0_failed_to_run", "g1_failed_to_run", "rollback_failed"}
 
 
 def results(project):
@@ -100,6 +101,13 @@ def task_costs(run):
     return costs
 
 
+def judged(t):
+    """Whether the task's end says something about the tiers: a stop or a broken gate does not, unless it had already escalated."""
+    if t.get("status") == "blocked":
+        return bool(t.get("escalations")) or t.get("reason") not in NO_VERDICT
+    return t.get("status") == "done"
+
+
 def trials(project):
     """{(band, tier0): {"control"|<trial tier>: {n, ok, costs}}} for the tasks that finished."""
     out = defaultdict(lambda: defaultdict(lambda: {"n": 0, "ok": 0, "costs": []}))
@@ -111,7 +119,7 @@ def trials(project):
         for t in r.get("tasks", []):
             esc = t.get("escalations") or []
             # A trial that stopped before leaving its tier (an agent that crashed, say) says nothing about the tier.
-            if t.get("status") != "done" and not (t.get("status") == "blocked" and (esc or not t.get("trial"))):
+            if not judged(t) or (t["status"] == "blocked" and t.get("trial") and not esc):
                 continue
             s = out[(band_of(t), t.get("tier0"))][t.get("trial") or "control"]
             s["n"] += 1
@@ -216,7 +224,7 @@ def main():
     stats = defaultdict(lambda: {"n": 0, "first_tier_pass": 0, "attempts": 0, "escalated": 0, "blocked": 0, "final": defaultdict(int), "start": defaultdict(int)})
     for _, r in results(a.project):
         for t in r.get("tasks", []):
-            if t.get("status") not in ("done", "blocked") or t.get("trial"):
+            if not judged(t) or t.get("trial"):
                 continue
             # Once a cheaper tier is accepted, only what ran on it can say whether it holds.
             if band_of(t) in accepted and t.get("tier0") != accepted[band_of(t)]["tier0"]:
