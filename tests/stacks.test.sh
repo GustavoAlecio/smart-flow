@@ -126,6 +126,14 @@ echo 'PATH=/tmp' >> "$LOCAL/stacks/node-ts.env"
 grep -q "alterado depois da validação" "$T/err" || fail "reason: $(cat "$T/err")"
 rm "$LOCAL/stacks/node-ts.env" "$P/scripts/need-env.mjs"
 
+echo "- stacks: affects glued in one argument (zsh does not split a variable) resolve like separate ones"
+MONO="$T/mono"; mkdir -p "$MONO/svc" "$MONO/my dir"; echo 'module x' > "$MONO/svc/go.mod"; echo 'module y' > "$MONO/my dir/go.mod"
+[ "$(python3 "$BIN/stacks.py" resolve --repo "$MONO" --affects "svc/a.go svc/b.go")" = go ] || fail "glued affects"
+[ "$(python3 "$BIN/stacks.py" resolve --repo "$MONO" --affects "my dir/a.go")" = go ] || fail "a path with a space was split"
+LONG=$(python3 -c "print(' '.join(f'svc/internal/file_{i}.go' for i in range(300)))")
+[ "$(python3 "$BIN/stacks.py" resolve --repo "$MONO" --affects "$LONG")" = go ] || fail "long glued affects"
+[ "$(python3 "$BIN/stacks.py" resolve --repo "$MONO" --affects "svc/$(printf 'x%.0s' {1..400}).go")" = go ] || fail "a name too long for the disk"
+
 echo "- stacks: native profiles resolve and load without a record"
 for n in flutter dart-package go python-uv; do
   python3 "$BIN/stacks.py" show $n >/dev/null || fail "native $n"

@@ -296,14 +296,15 @@ def probe_tests(prof: dict, repo: Path, files: list) -> list:
 def package_dir(repo: Path, affects: list, markers: set) -> Path:
     """The package most of the touched files fall in; the repo root without any."""
     hits = Counter()
-    for a in affects:
+    # zsh does not split an unquoted variable, so a whole list can arrive glued in one argument.
+    for a in [p for a in affects for p in ([a] if os.path.exists((repo / a).parent) else a.split())]:
         parts = []
         for part in Path(a).parts:
             if any(ch in part for ch in "*?["):
                 break
             parts.append(part)
         d = repo.joinpath(*parts)
-        while d != repo and not any(d.is_dir() and (d / m).exists() for m in markers):
+        while d != repo and not any(os.path.isfile(d / m) for m in markers):
             d = d.parent
         hits[d] += 1
     return hits.most_common(1)[0][0] if hits else repo
